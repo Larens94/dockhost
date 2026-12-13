@@ -2,13 +2,15 @@
 
 // MysqlProvisionerGrantTest.php — Asserts site GRANT is scoped to one database.
 //
-// exports: MysqlProvisionerGrantTest | MysqlProvisionerGrantTest::test_grant_user_issues_select_on_existing_database(): void | MysqlProvisionerGrantTest::test_grant_user_issues_all_privileges(): void
+// exports: MysqlProvisionerGrantTest | MysqlProvisionerGrantTest::test_grant_user_issues_select_on_existing_database(): void | MysqlProvisionerGrantTest::test_grant_user_issues_all_privileges(): void | MysqlProvisionerGrantTest::test_replace_site_user_keeps_wildcard_user_and_grants_extra_databases(): void | MysqlProvisionerGrantTest::test_replace_site_user_rejects_bad_extra_database_before_touching_mariadb(): void
 // used_by: none (PHPUnit entry)
 // rules:   Statements MUST be GRANT … ON `db`.* TO `user`@'%' — never *.* for site users.
+//          replaceSiteUser MUST NOT DROP user@'%' (it would wipe alias tenant DB grants); only other hosts.
 // agent:   composer | cursor | 2026-09-21 | s_20260921_shared_net | Codify one-database GRANT expectation
 //          grok-4.7 | cursor | 2026-09-22 | s_20260922_db_pass | Expect ALTER USER so an existing password is replaced
 //          composer-2.5-fast | cursor | 2026-10-09 | s_db_user_replace | DROP/CREATE user for reliable phpMyAdmin auth
 //          grok-4.7 | cursor | 2026-10-09 | s_pma_plain_by | Expect IDENTIFIED BY plain text for phpMyAdmin mysqli
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Keep user@'%', extra tenant grants, validate first
 // message:
 
 namespace Tests\Unit;
@@ -16,6 +18,7 @@ namespace Tests\Unit;
 use App\Enums\DatabasePrivilege;
 use App\Models\Infrastructure;
 use App\Services\Infra\MysqlProvisioner;
+use InvalidArgumentException;
 use Mockery;
 use PDO;
 use PDOStatement;
@@ -38,7 +41,7 @@ class MysqlProvisionerGrantTest extends TestCase
         $globalPriv->shouldReceive('execute')->once()->with(['u_reader']);
         $globalPriv->shouldReceive('fetchColumn')->andReturn(false);
 
-        $pdo->shouldReceive('prepare')->once()->with('SELECT Host FROM mysql.global_priv WHERE User = ?')->andReturn($globalPriv);
+        $pdo->shouldReceive('prepare')->once()->with("SELECT Host FROM mysql.global_priv WHERE User = ? AND Host <> '%'")->andReturn($globalPriv);
 
         $infrastructure = Infrastructure::factory()->make(['slug' => 'infra1', 'mysql_host' => 'infra1-mariadb']);
         $provisioner = new MysqlProvisioner(
@@ -55,7 +58,7 @@ class MysqlProvisionerGrantTest extends TestCase
 
         $this->assertContains('SET old_passwords=0', $statements);
         $this->assertContains(
-            "CREATE USER `u_reader`@'%' IDENTIFIED BY 'secretpass'",
+            "CREATE USER IF NOT EXISTS `u_reader`@'%' IDENTIFIED BY 'secretpass'",
             $statements,
         );
         $this->assertContains(
@@ -67,6 +70,64 @@ class MysqlProvisionerGrantTest extends TestCase
         $this->assertFalse(
             collect($statements)->contains(fn (string $sql): bool => str_contains($sql, 'CREATE DATABASE')),
         );
+        $this->assertFalse(
+            collect($statements)->contains(fn (string $sql): bool => str_starts_with($sql, 'DROP USER')),
+        );
+    }
+
+    public function test_replace_site_user_keeps_wildcard_user_and_grants_extra_databases(): void
+    {
+        $statements = [];
+        $pdo = Mockery::mock(PDO::class);
+        $pdo->shouldReceive('quote')->andReturnUsing(fn (string $value): string => "'".$value."'");
+        $pdo->shouldReceive('exec')->andReturnUsing(function (string $sql) use (&$statements): int {
+            $statements[] = $sql;
+
+            return 1;
+        });
+
+        $otherHosts = Mockery::mock(PDOStatement::class);
+        $otherHosts->shouldReceive('execute')->once()->with(['u_shop']);
+        $otherHosts->shouldReceive('fetchColumn')->andReturn('localhost', false);
+
+        $pdo->shouldReceive('prepare')->once()->with("SELECT Host FROM mysql.global_priv WHERE User = ? AND Host <> '%'")->andReturn($otherHosts);
+
+        $infrastructure = Infrastructure::factory()->make(['slug' => 'infra1', 'mysql_host' => 'infra1-mariadb']);
+        $provisioner = new MysqlProvisioner(fn (): PDO => $pdo, null, fn (): PDO => $pdo, fn (): null => null);
+        $provisioner->replaceSiteUser(
+            'd_shop',
+            'u_shop',
+            'secretpass',
+            DatabasePrivilege::All,
+            $infrastructure,
+            ['shop-one.it', 'shop-two.com', 'd_shop'],
+        );
+
+        $this->assertContains("DROP USER IF EXISTS `u_shop`@'localhost'", $statements);
+        $this->assertNotContains("DROP USER IF EXISTS `u_shop`@'%'", $statements);
+        $this->assertContains("ALTER USER `u_shop`@'%' IDENTIFIED BY 'secretpass'", $statements);
+        $this->assertSame(
+            [
+                "GRANT ALL PRIVILEGES ON `d_shop`.* TO `u_shop`@'%'",
+                "GRANT ALL PRIVILEGES ON `shop-one.it`.* TO `u_shop`@'%'",
+                "GRANT ALL PRIVILEGES ON `shop-two.com`.* TO `u_shop`@'%'",
+            ],
+            array_values(array_filter($statements, fn (string $sql): bool => str_starts_with($sql, 'GRANT'))),
+        );
+    }
+
+    public function test_replace_site_user_rejects_bad_extra_database_before_touching_mariadb(): void
+    {
+        $pdo = Mockery::mock(PDO::class);
+        $pdo->shouldNotReceive('exec');
+        $pdo->shouldNotReceive('prepare');
+
+        $infrastructure = Infrastructure::factory()->make(['slug' => 'infra1', 'mysql_host' => 'infra1-mariadb']);
+        $provisioner = new MysqlProvisioner(fn (): PDO => $pdo, null, fn (): PDO => $pdo, fn (): null => null);
+
+        $this->expectException(InvalidArgumentException::class);
+
+        $provisioner->replaceSiteUser('d_shop', 'u_shop', 'secretpass', DatabasePrivilege::All, $infrastructure, ['bad`name']);
     }
 
     public function test_grant_user_issues_all_privileges(): void

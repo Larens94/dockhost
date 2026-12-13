@@ -10,10 +10,12 @@
 //          SFTP passwords must be alphanumeric without ':' (atmoz users.conf). Never print secrets in logs.
 //          resetDatabaseAccountPassword returns [account, plaintext] so the flash never depends on a second decrypt.
 //          reveal* cast domain_id/infrastructure_id to int so Inertia JSON matches Vue Number() filters.
+//          resetDatabaseAccountPassword MUST pass $account->aliasTenantDatabaseNames(), or multi-tenant sites lose their tenant DB grants.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | credential reveal rules
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_pass_sync | Reset returns plaintext for Dokploy sync flash
 //          composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Cast reveal ids to int for Vue filters
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Reset keeps alias tenant DB grants
 
 namespace App\Services\Hosting;
 
@@ -72,12 +74,14 @@ class AccessAccountManager
         $password = self::generatedPassword();
 
         if ($account->engine === DatabaseEngine::Mysql) {
+            // Rules: pass the alias tenant databases, or a reset leaves the multi-tenant sites without access.
             $this->mysqlProvisioner->replaceSiteUser(
                 $account->database_name,
                 $account->username,
                 $password,
                 $account->privilege,
                 $infrastructure,
+                $account->aliasTenantDatabaseNames(),
             );
         } elseif ($account->engine === DatabaseEngine::Postgres) {
             $this->postgresProvisioner->grantUser(

@@ -13,17 +13,18 @@
 //         tests/Feature/InfrastructureAssignmentTest.php
 //         tests/Unit/MysqlProvisionerConnectErrorTest.php
 //         tests/Unit/MysqlProvisionerGrantTest.php
-// rules:   Site users are user@'%' with GRANT only on that one database (db.*), NEVER *.* .
+// rules:   Site users are user@'%' with GRANT only on their database (db.*) plus the alias tenant databases of their domain, NEVER *.* .
+//          Reset and resync NEVER drop user@'%': DROP USER wipes every GRANT, so the tenant databases of aliases lose access (prod outage 2026-12-13).
+//          Only dropSiteUser (account deletion) drops user@'%'. replaceSiteUser drops only rows on other hosts, then ALTER USER for the password.
 //          Connect via Infrastructure mysql_host hostname on dokploy-network (not an IP).
 //          Admin compose user `infra` may keep broader grants from the stack; site accounts must stay scoped.
 //          CREATE USER IF NOT EXISTS does not change an existing password. Always ALTER USER afterwards, or a retry keeps the old password and the app gets 1045.
 //          Site passwords: IDENTIFIED BY 'plain' after SET old_passwords=0, so MariaDB stores a mysql_native_password hash that mysqli/phpMyAdmin accepts. IDENTIFIED BY PASSWORD(hash) is rejected by phpMyAdmin even when the panel PDO check passes. Verify login as the site user before returning success.
-// agent:   composer | cursor | 2026-09-21 | s_20260921_shared_net | Codify one-DB GRANT for site users
-//          grok-4.7 | cursor | 2026-09-22 | s_20260922_db_pass | ALTER USER after CREATE so a retry replaces the password
-//          composer-2.5-fast | cursor | 2026-10-09 | s_pma_native_pass | mysql_native_password for phpMyAdmin + resyncDatabaseAccount
+// agent:   composer-2.5-fast | cursor | 2026-10-09 | s_pma_native_pass | mysql_native_password for phpMyAdmin + resyncDatabaseAccount
 //          composer-2.5-fast | cursor | 2026-10-09 | s_pma_identified_by | IDENTIFIED BY for mysqli/phpMyAdmin (not USING PASSWORD hook)
 //          composer-2.5-fast | cursor | 2026-10-09 | s_pma_hash_verify | IDENTIFIED BY PASSWORD(hash) + post-grant login verify
 //          grok-4.7 | cursor | 2026-10-09 | s_pma_plain_by | IDENTIFIED BY plain text so phpMyAdmin mysqli matches the stored hash
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Reset/resync keep user@'%' and re-grant alias tenant DBs
 // message:
 
 namespace App\Services\Infra;
@@ -111,23 +112,43 @@ class MysqlProvisioner
         $this->replaceSiteUser($database, $username, $password, $privilege, $infrastructure);
     }
 
+    /**
+     * Create the site user, or replace its password, and grant it the site database.
+     *
+     * Rules:   NEVER DROP the user@'%' row: DROP USER deletes every GRANT the user holds, including
+     *          the tenant databases of multi-tenant aliases, and the sites go down with 1044.
+     *          Only stray rows on other hosts are dropped. The password changes through ALTER USER.
+     *          Every name in $extraDatabases is validated before the first statement that changes MariaDB.
+     * message: claude-opus-5-5 | 2026-12-13 | DROP+CREATE on reset/resync took Aster's 7 tenant grants away in production.
+     *
+     * @param  list<string>  $extraDatabases  Databases the same user must keep (alias tenant databases).
+     */
     public function replaceSiteUser(
         string $database,
         string $username,
         string $password,
         DatabasePrivilege $privilege,
         Infrastructure $infrastructure,
+        array $extraDatabases = [],
     ): void {
-        $pdo = $this->connect($infrastructure);
-        $databaseIdentifier = $this->quoteIdentifier($database);
         $usernameIdentifier = $this->quoteIdentifier($username);
         $grant = $privilege->mysqlGrant();
+        $databaseIdentifiers = array_values(array_unique(array_map(
+            fn (string $name): string => $this->quoteDatabaseName($name),
+            [$database, ...$extraDatabases],
+        )));
+
+        $pdo = $this->connect($infrastructure);
         $identified = $this->nativePasswordIdentifiedClause($pdo, $password);
 
-        $this->dropAllUserHosts($pdo, $username);
-        $pdo->exec("CREATE USER {$usernameIdentifier}@'%' {$identified}");
+        $this->dropUserHostsExceptWildcard($pdo, $username);
+        $pdo->exec("CREATE USER IF NOT EXISTS {$usernameIdentifier}@'%' {$identified}");
         $pdo->exec("ALTER USER {$usernameIdentifier}@'%' {$identified}");
-        $pdo->exec("GRANT {$grant} ON {$databaseIdentifier}.* TO {$usernameIdentifier}@'%'");
+
+        foreach ($databaseIdentifiers as $databaseIdentifier) {
+            $pdo->exec("GRANT {$grant} ON {$databaseIdentifier}.* TO {$usernameIdentifier}@'%'");
+        }
+
         $pdo->exec('FLUSH PRIVILEGES');
 
         $this->assertSiteUserCanLogin($infrastructure, $username, $password);
@@ -167,6 +188,7 @@ class MysqlProvisioner
             $password,
             $account->privilege,
             $infrastructure,
+            $account->aliasTenantDatabaseNames(),
         );
     }
 
@@ -262,6 +284,18 @@ class MysqlProvisioner
     {
         $usernameIdentifier = $this->quoteIdentifier($username);
         $statement = $pdo->prepare('SELECT Host FROM mysql.global_priv WHERE User = ?');
+        $statement->execute([$username]);
+
+        while (($host = $statement->fetchColumn()) !== false) {
+            $quotedHost = $pdo->quote((string) $host);
+            $pdo->exec("DROP USER IF EXISTS {$usernameIdentifier}@{$quotedHost}");
+        }
+    }
+
+    private function dropUserHostsExceptWildcard(PDO $pdo, string $username): void
+    {
+        $usernameIdentifier = $this->quoteIdentifier($username);
+        $statement = $pdo->prepare("SELECT Host FROM mysql.global_priv WHERE User = ? AND Host <> '%'");
         $statement->execute([$username]);
 
         while (($host = $statement->fetchColumn()) !== false) {
