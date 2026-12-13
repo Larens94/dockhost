@@ -1,18 +1,23 @@
 <?php
 
-
 // infra.php — infra module.
 //
 // exports: none
 // used_by: none
 // rules:   Admin MySQL/Postgres passwords are env-only — never return them to Inertia.
 //          Hostnames like infra1-mariadb are defaults; real hosts come from Infrastructure models.
+//          mysql_datadir_reset_enabled defaults to false: the panel hides the action and the route answers 404.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
-//          composer | cursor | 2026-09-21 | s_20260921_codedna | secrets + hostname rules 
+//          composer | cursor | 2026-09-21 | s_20260921_codedna | secrets + hostname rules
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | mysql_datadir_reset_enabled, default off
 
 return [
 
     'storage_root' => env('INFRA_STORAGE_ROOT', '/data'),
+
+    // Rules: «Ricrea datadir MariaDB» stays OFF. It points MariaDB at an empty volume and every site on the
+    //        infrastructure loses its databases. Turn it on only for a broken, empty infrastructure.
+    'mysql_datadir_reset_enabled' => (bool) env('INFRA_MYSQL_DATADIR_RESET_ENABLED', false),
 
     'mysql' => [
         'host' => env('INFRA_MYSQL_HOST', 'infra1-mariadb'),

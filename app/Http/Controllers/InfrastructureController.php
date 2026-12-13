@@ -11,6 +11,7 @@
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | added architecture rules for agents
 //          composer | cursor | 2026-09-21 | s_20260921_shared_net | Drop isolated_networks create guidance
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Pass mysql_datadir_reset_enabled to Show
 
 namespace App\Http\Controllers;
 
@@ -116,6 +117,7 @@ class InfrastructureController extends Controller
             'infrastructure' => $infrastructure,
             'dokployBackupDestinations' => $backupDestinations,
             'credentials' => $infrastructure->stackCredentials(),
+            'mysql_datadir_reset_enabled' => (bool) config('infra.mysql_datadir_reset_enabled'),
             'phpmyadmin_suggested_host' => $this->composeTemplate->phpmyadminHostname($infrastructure->slug),
             'pgadmin_suggested_host' => $this->composeTemplate->pgadminHostname($infrastructure->slug),
             'minio_suggested_host' => $this->composeTemplate->minioHostname($infrastructure->slug),

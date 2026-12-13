@@ -10,6 +10,7 @@
 // agent:   composer | cursor | 2026-09-21 | s_20260921_shared_net | Expect shared dokploy-network on create
 //          composer-2.5-fast | cursor | 2026-10-12 | s_pma_uri_always | Create must bake PMA_ABSOLUTE_URI on compose.update
 //          composer-2.5-fast | cursor | 2026-10-12 | s_orphan_dns | Create purge must stop legacy infra1-mariadb containers
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Purge no longer prunes every Docker volume
 // message:
 
 namespace Tests\Feature;
@@ -231,7 +232,7 @@ class InfrastructureProvisionTest extends TestCase
         Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/docker.stopContainer'
             && $request['containerId'] === 'unrelated');
 
-        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/project.create'
             && $request['name'] === 'infra1');

@@ -6,8 +6,10 @@
 // used_by: app/Http/Controllers/InfrastructureController.php
 // rules:   Agents must NOT invent infra-delete shortcuts — only this FormRequest may authorize destroy.
 //          Do not weaken confirmation / authorization checks; never auto-delete stacks from other flows.
+//          Refuse while domains or database accounts exist: destroy drops the compose volumes (every DB and SFTP file).
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | harden no-delete agent rule
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Refuse destroy while database accounts exist
 
 namespace App\Http\Requests;
 
@@ -58,6 +60,11 @@ class DestroyInfrastructureRequest extends FormRequest
 
             if ($infrastructure->domains()->exists()) {
                 $validator->errors()->add('slug', __('panel.validation.domains_linked'));
+            }
+
+            // Rules: destroy deletes the compose with its volumes, so every database on this MariaDB goes too.
+            if ($infrastructure->databaseAccounts()->exists()) {
+                $validator->errors()->add('slug', __('panel.validation.infra_has_databases'));
             }
         });
     }

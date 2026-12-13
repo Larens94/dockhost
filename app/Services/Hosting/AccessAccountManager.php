@@ -10,6 +10,7 @@
 //          SFTP passwords must be alphanumeric without ':' (atmoz users.conf). Never print secrets in logs.
 //          resetDatabaseAccountPassword returns [account, plaintext] so the flash never depends on a second decrypt.
 //          reveal* cast domain_id/infrastructure_id to int so Inertia JSON matches Vue Number() filters.
+//          deleteDatabaseAccount refuses the domain's first MySQL account (the site user).
 //          resetDatabaseAccountPassword MUST pass $account->aliasTenantDatabaseNames(), or multi-tenant sites lose their tenant DB grants.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | credential reveal rules
@@ -106,6 +107,20 @@ class AccessAccountManager
             if ($count < 2) {
                 throw ValidationException::withMessages([
                     'database_account' => __('panel.domains.show.delete_db_user_last'),
+                ]);
+            }
+
+            // Rules: the domain's first MySQL account is the site user (Dokploy DB_USERNAME, alias tenant DB grants).
+            //        Dropping it takes the site offline.
+            $primaryId = DatabaseAccount::query()
+                ->where('domain_id', $account->domain_id)
+                ->where('engine', DatabaseEngine::Mysql)
+                ->orderBy('id')
+                ->value('id');
+
+            if ($account->engine === DatabaseEngine::Mysql && (int) $primaryId === (int) $account->id) {
+                throw ValidationException::withMessages([
+                    'database_account' => __('panel.domains.show.delete_db_user_primary'),
                 ]);
             }
         }

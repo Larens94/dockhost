@@ -2,14 +2,16 @@
 
 // DestroyInfrastructureTest.php — DestroyInfrastructureTest module.
 //
-// exports: DestroyInfrastructureTest | DestroyInfrastructureTest::test_authenticated_user_deletes_infrastructure_without_domains(): void | DestroyInfrastructureTest::test_delete_purges_leftover_dokploy_projects_with_the_same_slug(): void | DestroyInfrastructureTest::test_delete_continues_when_compose_is_already_gone(): void | DestroyInfrastructureTest::test_delete_is_rejected_when_slug_does_not_match(): void | DestroyInfrastructureTest::test_delete_is_rejected_when_domains_are_attached(): void | DestroyInfrastructureTest::test_guests_cannot_delete_infrastructure(): void
+// exports: DestroyInfrastructureTest | DestroyInfrastructureTest::test_authenticated_user_deletes_infrastructure_without_domains(): void | DestroyInfrastructureTest::test_delete_purges_leftover_dokploy_projects_with_the_same_slug(): void | DestroyInfrastructureTest::test_delete_continues_when_compose_is_already_gone(): void | DestroyInfrastructureTest::test_delete_is_rejected_when_slug_does_not_match(): void | DestroyInfrastructureTest::test_delete_is_rejected_when_domains_are_attached(): void | DestroyInfrastructureTest::test_delete_is_rejected_when_database_users_exist(): void | DestroyInfrastructureTest::test_guests_cannot_delete_infrastructure(): void
 // used_by: none
 // rules:   none
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | No volume prune; refuse destroy with database users
 // message:
 
 namespace Tests\Feature;
 
+use App\Models\DatabaseAccount;
 use App\Models\Domain;
 use App\Models\Infrastructure;
 use App\Models\User;
@@ -61,7 +63,7 @@ class DestroyInfrastructureTest extends TestCase
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/project.remove'
             && $request['projectId'] === 'proj-1');
 
-        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
     }
 
     public function test_delete_purges_leftover_dokploy_projects_with_the_same_slug(): void
@@ -104,7 +106,7 @@ class DestroyInfrastructureTest extends TestCase
             && $request['composeId'] === 'compose-stale'
             && $request['deleteVolumes'] === true);
 
-        Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
+        Http::assertNotSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/settings.cleanUnusedVolumes');
 
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/project.remove'
             && $request['projectId'] === 'proj-stale');
@@ -207,6 +209,27 @@ class DestroyInfrastructureTest extends TestCase
             'slug' => 'infra1',
         ]);
 
+        Http::assertNothingSent();
+    }
+
+    public function test_delete_is_rejected_when_database_users_exist(): void
+    {
+        Http::preventStrayRequests();
+
+        $infrastructure = $this->panelInfrastructure(['slug' => 'infra1']);
+        // A database user created from another hosting space can live on this MariaDB.
+        DatabaseAccount::factory()->create([
+            'domain_id' => Domain::factory()->create()->id,
+            'infrastructure_id' => $infrastructure->id,
+            'infra_slug' => $infrastructure->slug,
+        ]);
+
+        $this->actingAs(User::factory()->create())
+            ->from(route('infrastructures.show', $infrastructure))
+            ->delete(route('infrastructures.destroy', $infrastructure), ['slug' => 'infra1'])
+            ->assertSessionHasErrors('slug');
+
+        $this->assertModelExists($infrastructure);
         Http::assertNothingSent();
     }
 

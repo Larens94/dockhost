@@ -2,9 +2,10 @@
 
   exports: defineProps
   used_by: none
-  rules:   none
+  rules:   «Ricrea datadir MariaDB» renders only when mysql_datadir_reset_enabled (config infra, default off).
   agent:   codedna-cli (no-llm) | unknown | 2026-09-21 | unknown | initial CodeDNA annotation pass
            composer-2.5-fast | cursor | 2026-10-11 | s_prod_foundations | Ambienti tab + heal MariaDB (no wipe)
+           claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Hide datadir reset unless enabled in config
 -->
 
 <script setup>
@@ -17,6 +18,10 @@ import AppLayout from '../../Layouts/AppLayout.vue';
 const { t } = usePanelTranslations();
 
 const props = defineProps({
+    mysql_datadir_reset_enabled: {
+        type: Boolean,
+        default: false,
+    },
     infrastructure: {
         type: Object,
         required: true,
@@ -1201,6 +1206,7 @@ const sftpPublicHost = computed(() => {
             <p v-if="deleteForm.errors.slug" class="mb-4 text-sm break-words text-red-600">{{ deleteForm.errors.slug }}</p>
             <div class="flex flex-wrap gap-2">
                 <button
+                    v-if="mysql_datadir_reset_enabled"
                     type="button"
                     class="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-sm font-medium text-amber-900 hover:bg-amber-100"
                     @click="openResetMysqlModal"
@@ -1219,7 +1225,7 @@ const sftpPublicHost = computed(() => {
         </section>
 
         <div
-            v-if="showResetMysqlModal"
+            v-if="mysql_datadir_reset_enabled && showResetMysqlModal"
             class="fixed inset-0 z-40 flex items-center justify-center bg-zinc-900/40 p-4"
             @click.self="closeResetMysqlModal"
         >

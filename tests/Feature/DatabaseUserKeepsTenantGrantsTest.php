@@ -2,7 +2,7 @@
 
 // DatabaseUserKeepsTenantGrantsTest.php — Reset/resync of a site DB user keep the alias tenant databases.
 //
-// exports: DatabaseUserKeepsTenantGrantsTest | DatabaseUserKeepsTenantGrantsTest::test_only_the_first_mysql_account_holds_alias_tenant_databases(): void | DatabaseUserKeepsTenantGrantsTest::test_reset_password_passes_alias_tenant_databases(): void | DatabaseUserKeepsTenantGrantsTest::test_resync_regrants_alias_tenant_databases_without_dropping_the_user(): void
+// exports: DatabaseUserKeepsTenantGrantsTest | DatabaseUserKeepsTenantGrantsTest::test_only_the_first_mysql_account_holds_alias_tenant_databases(): void | DatabaseUserKeepsTenantGrantsTest::test_reset_password_passes_alias_tenant_databases(): void | DatabaseUserKeepsTenantGrantsTest::test_second_reset_within_cooldown_is_refused(): void | DatabaseUserKeepsTenantGrantsTest::test_failed_reset_does_not_start_the_cooldown(): void | DatabaseUserKeepsTenantGrantsTest::test_the_site_database_user_cannot_be_deleted(): void | DatabaseUserKeepsTenantGrantsTest::test_resync_regrants_alias_tenant_databases_without_dropping_the_user(): void
 // used_by: none (PHPUnit entry)
 // rules:   Regression for the 2026-12-13 outage: DokHosts reset/resync dropped the user and every tenant DB of a
 //          multi-tenant Laravel site (stancl/tenancy) got 1044. Reset and resync must re-grant every
@@ -20,6 +20,7 @@ use App\Models\DomainAlias;
 use App\Models\Infrastructure;
 use App\Models\User;
 use App\Services\Infra\MysqlProvisioner;
+use Illuminate\Validation\ValidationException;
 use Mockery;
 use PDO;
 use PDOStatement;
@@ -58,6 +59,61 @@ class DatabaseUserKeepsTenantGrantsTest extends TestCase
         $this->actingAs(User::factory()->create())
             ->post(route('domains.database-users.reset-password', [$domain, $account]))
             ->assertRedirect(route('domains.show', ['domain' => $domain, 'tab' => 'database']));
+    }
+
+    public function test_second_reset_within_cooldown_is_refused(): void
+    {
+        [$domain, $account] = $this->multiTenantDomain();
+
+        $mysql = Mockery::mock(MysqlProvisioner::class);
+        $mysql->shouldReceive('replaceSiteUser')->once();
+        $this->instance(MysqlProvisioner::class, $mysql);
+
+        $user = User::factory()->create();
+        $url = route('domains.database-users.reset-password', [$domain, $account]);
+
+        $this->actingAs($user)->post($url)->assertSessionHasNoErrors();
+        $this->actingAs($user)->post($url)->assertSessionHasErrors('database_account');
+    }
+
+    public function test_failed_reset_does_not_start_the_cooldown(): void
+    {
+        [$domain, $account] = $this->multiTenantDomain();
+
+        $mysql = Mockery::mock(MysqlProvisioner::class);
+        $mysql->shouldReceive('replaceSiteUser')
+            ->once()
+            ->andThrow(ValidationException::withMessages(['database_account' => 'MariaDB down']));
+        $mysql->shouldReceive('replaceSiteUser')->once();
+        $this->instance(MysqlProvisioner::class, $mysql);
+
+        $user = User::factory()->create();
+        $url = route('domains.database-users.reset-password', [$domain, $account]);
+
+        $this->actingAs($user)->post($url)->assertSessionHasErrors('database_account');
+        $this->actingAs($user)->post($url)->assertSessionHasNoErrors();
+    }
+
+    public function test_the_site_database_user_cannot_be_deleted(): void
+    {
+        [$domain, $primary] = $this->multiTenantDomain();
+        $extra = $this->mysqlAccount($domain, 'u_shop_extra', DatabasePrivilege::Select);
+
+        $mysql = Mockery::mock(MysqlProvisioner::class);
+        $mysql->shouldReceive('dropSiteUser')->once()->with('u_shop_extra', Mockery::any());
+        $this->instance(MysqlProvisioner::class, $mysql);
+
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->delete(route('domains.database-users.destroy', [$domain, $primary]))
+            ->assertSessionHasErrors('database_account');
+        $this->assertModelExists($primary);
+
+        $this->actingAs($user)
+            ->delete(route('domains.database-users.destroy', [$domain, $extra]))
+            ->assertSessionHasNoErrors();
+        $this->assertModelMissing($extra);
     }
 
     public function test_resync_regrants_alias_tenant_databases_without_dropping_the_user(): void

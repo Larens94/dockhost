@@ -11,14 +11,14 @@
 //          generateSecret() is [A-Za-z0-9] only so Compose and the shell cannot expand $ in a password.
 //          phpMyAdmin behind Traefik needs PMA_ABSOLUTE_URI (https host + trailing slash) on every create/updateStack;
 //          attachMissingPublicDomains MUST updateStack (not deploy-only) so the URI matches the public host.
+//          NEVER call cleanUnusedVolumes: it prunes unused volumes of every project on the server.
 //          purgeDokploySlug + updateStack MUST stop orphan Docker containers that still claim ${slug}-mariadb etc.
 //          (Dokploy compose.delete alone can leave legacy infra1-mariadb / prior appName suffixes on dokploy-network).
-// agent:   composer | cursor | 2026-09-21 | s_20260921_shared_net | Revert create/updateStack to shared dokploy-network only
-//          grok-4.7 | cursor | 2026-09-22 | s_20260922_mysql_grants | Compose secrets stay alphanumeric so grants cannot rewrite them
-//          composer-2.5-fast | cursor | 2026-10-10 | s_pma_uri_slash | Bake phpMyAdmin Absolute URI from phpmyadmin_domain
+// agent:   composer-2.5-fast | cursor | 2026-10-10 | s_pma_uri_slash | Bake phpMyAdmin Absolute URI from phpmyadmin_domain
 //          composer-2.5-fast | cursor | 2026-10-11 | s_no_secret_regen | Never invent MySQL passwords on updateStack for existing compose
 //          composer-2.5-fast | cursor | 2026-10-12 | s_pma_uri_always | Always bake PMA_ABSOLUTE_URI; rebake compose after public domain attach
 //          composer-2.5-fast | cursor | 2026-10-12 | s_orphan_dns | Stop orphan slug DNS containers on purge/updateStack
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | No docker-wide volume prune; datadir reset keeps old volume
 // message: Isolated-network split was a misunderstanding; Fabrizio recreates stacks on Dokploy after deploy.
 
 namespace App\Services\Infra;
@@ -217,35 +217,28 @@ class InfrastructureProvisioner
 
         $composeIds = array_values(array_unique($composeIds));
 
-        $dokployResourcesRemoved = false;
-
         foreach ($composeIds as $composeId) {
             $this->dokployCleanup(fn () => $this->dokploy->stopCompose([
                 'composeId' => $composeId,
             ]));
-            if ($this->dokployCleanupAttempt(fn () => $this->dokploy->deleteCompose([
+            $this->dokployCleanupAttempt(fn () => $this->dokploy->deleteCompose([
                 'composeId' => $composeId,
                 'deleteVolumes' => true,
-            ]))) {
-                $dokployResourcesRemoved = true;
-            }
+            ]));
         }
 
         foreach ($projectIds as $projectId) {
-            if ($this->dokployCleanupAttempt(fn () => $this->dokploy->deleteProject([
+            $this->dokployCleanupAttempt(fn () => $this->dokploy->deleteProject([
                 'projectId' => $projectId,
-            ]))) {
-                $dokployResourcesRemoved = true;
-            }
+            ]));
         }
 
         // Compose.delete may leave legacy container_name=infra1-mariadb (or prior appName) on dokploy-network.
-        $orphansStopped = $this->resolveOrphanContainerStopper()->stopForSlug($slug) > 0;
+        $this->resolveOrphanContainerStopper()->stopForSlug($slug);
 
-        // Docker-wide prune can take minutes; skip when Dokploy already had nothing to remove.
-        if ($dokployResourcesRemoved || $orphansStopped) {
-            $this->dokployCleanup(fn () => $this->dokploy->cleanUnusedVolumes());
-        }
+        // Rules: NEVER cleanUnusedVolumes here. It prunes every unused Docker volume on the server, including
+        //        those of other projects whose containers are stopped at that moment. compose.delete with
+        //        deleteVolumes already removes this stack's own volumes.
     }
 
     private function resolveOrphanContainerStopper(): InfraOrphanContainerStopper
@@ -353,7 +346,10 @@ class InfrastructureProvisioner
 
     /**
      * Point MariaDB at a new named volume so MYSQL_* and MYSQL_ROOT_HOST apply on first init.
-     * Does not delete the infrastructure or the customer data volume.
+     * Does not delete the infrastructure, the customer data volume or the previous MariaDB volume.
+     *
+     * Rules:   Every site loses its databases until the previous volume is reattached. RecreateMysqlDatadirRequest
+     *          refuses while the infrastructure still has database accounts.
      */
     public function resetMysqlDatadir(Infrastructure $infrastructure): Infrastructure
     {
@@ -381,7 +377,8 @@ class InfrastructureProvisioner
             $this->failInfrastructure($infrastructure->refresh(), $exception);
         }
 
-        $this->dokployCleanup(fn () => $this->dokploy->cleanUnusedVolumes());
+        // Rules: NEVER cleanUnusedVolumes here. The previous MariaDB volume holds every site database and stays
+        //        on disk so it can be reattached. cleanUnusedVolumes also deletes stopped volumes of other apps.
 
         return $infrastructure->refresh();
     }

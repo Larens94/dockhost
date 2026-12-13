@@ -2,23 +2,13 @@
 
   exports: defineProps
   used_by: none
-  rules:   Env di avvio copy says database session and a Secure cookie on this host. Do not claim file sessions.
-  agent:   codedna-cli (no-llm) | unknown | 2026-09-21 | unknown | initial CodeDNA annotation pass
-           grok-4.7 | cursor | 2026-09-22 | s_20260922_session_cookie | Describe database session and host cookie
-           composer-2.5-fast | cursor | 2026-09-24 | s_domain_php | Card PHP on Generale tab
-           composer-2.5-fast | cursor | 2026-09-25 | s_domain_site_env | Env sito, deploy, git read-only on Generale
-           composer-2.5-fast | cursor | 2026-09-25 | s_access_mail | Invita button + copy for email invite flow
-           composer-2.5-fast | cursor | 2026-10-11 | s_prod_foundations | Backup DB + align-from-prod on Database tab
-           composer-2.5-fast | cursor | 2026-10-11 | s_runtime_env | APP_ENV / APP_DEBUG / LOG_LEVEL runtime block
-           composer-2.5-fast | cursor | 2026-10-11 | s_domain_tabs_ia | Tabs: overview, app, database, sftp, access, danger
-           composer-2.5-fast | cursor | 2026-10-11 | s_domain_ui_color | Semantic tab/card color accents for IA
-           composer-2.5-fast | cursor | 2026-10-11 | s_db_import | SQL dump import on Database tab
-           composer-2.5-fast | cursor | 2026-10-12 | s_domain_alias | Domains tab: aliases + subdomains
-           composer-2.5-fast | cursor | 2026-11-19 | s_alias_tenant_db | Optional MariaDB tenant DB on alias create
-           composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Read flash.revealed_credential; show password on Database tab
+  rules:   DB user reset asks confirm (it redeploys the site); errors.database_account shows on the Database tab.
+           Env di avvio copy says database session and a Secure cookie on this host. Do not claim file sessions.
+  agent:   composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Read flash.revealed_credential; show password on Database tab
            composer-2.5-fast | cursor | 2026-10-12 | s_reveal_alert | One credential alert modal; drop duplicate banners
            composer-2.5-fast | cursor | 2026-10-12 | s_db_import_ui | SQL import modal + client size guard
            composer-2.5 | cursor | 2026-10-15 | s_domain_show_layout | Align domain show with panel full-width layout and cards
+           claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Confirm DB reset, show database_account errors
 -->
 
 <script setup>
@@ -527,6 +517,11 @@ const resyncMysqlUsers = () => {
 };
 
 const resetDbUserPassword = (accountId) => {
+    // Rules: each reset changes the password and redeploys the site — ask first, never fire on a stray click.
+    if (!window.confirm(t('domains.show.reset_db_user_password_confirm'))) {
+        return;
+    }
+
     useForm({}).post(actionUrl(`/domains/${props.domain.id}/database-users/${accountId}/reset-password`), {
         preserveScroll: false,
     });
@@ -1050,6 +1045,9 @@ const updateMemberRole = (memberId, role) => {
             </p>
             <p v-if="page.props.flash?.error && currentTab === 'database'" class="text-sm text-red-700">
                 {{ page.props.flash.error }}
+            </p>
+            <p v-if="page.props.errors?.database_account && currentTab === 'database'" class="text-sm text-red-700">
+                {{ page.props.errors.database_account }}
             </p>
             <section
                 v-if="canMutateHosting && !domain.database_accounts?.length"

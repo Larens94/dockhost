@@ -7,17 +7,12 @@
 // rules:   Domain wizard: customer space → domain → optional DB/SFTP → optional Laravel attach.
 //          Flash revealed_credential once only; never re-read plaintext secrets from DB for display.
 //          Attach Laravel uses infrastructure.dokploy_environment_id — not a pasted env ID from UI.
-// agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
-//          composer | cursor | 2026-09-21 | s_20260921_codedna | domain/hosting + secrets rules
-//          grok-4.7 | cursor | 2026-09-21 | s_20260921_laravel_deploy | Laravel deploy button writes Nixpacks env
-//          composer-2.5-fast | cursor | 2026-09-24 | s_domain_php | updatePhpSettings persists + Dokploy env merge
-//          composer-2.5-fast | cursor | 2026-09-25 | s_domain_site_env | Site env, deploy sito, git summary on show
-//          composer-2.5-fast | cursor | 2026-09-25 | s_access_mail | Email site DB/SFTP creds to domain owners on create
-//          composer-2.5-fast | cursor | 2026-10-11 | s_db_pass_sync | Reset DB password also syncs Dokploy DB_* + deploy
-//          composer-2.5-fast | cursor | 2026-10-11 | s_domain_tabs_ia | App env/PHP redirects land on laravel/sito tab
+//          DB password reset: one per account every DB_RESET_COOLDOWN_SECONDS (each reset redeploys the site).
+// agent:   composer-2.5-fast | cursor | 2026-10-11 | s_domain_tabs_ia | App env/PHP redirects land on laravel/sito tab
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_import | Import SQL dump into domain database
 //          composer-2.5-fast | cursor | 2026-10-12 | s_domain_alias | Alias/subdomain hosts for multi-tenancy
 //          composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Always flash new DB password even if Dokploy sync fails
+//          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Cooldown between DB password resets
 
 namespace App\Http\Controllers;
 
@@ -70,6 +65,7 @@ use App\Support\DomainPhpSettings;
 use App\Support\PanelDatabaseImportLimits;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -77,6 +73,8 @@ use Throwable;
 
 class DomainController extends Controller
 {
+    private const DB_RESET_COOLDOWN_SECONDS = 180;
+
     public function index(Request $request): Response
     {
         $user = $request->user();
@@ -397,7 +395,29 @@ class DomainController extends Controller
     ): RedirectResponse {
         $request->accountBelongsToDomain($domain, $databaseAccount);
 
-        [$account, $password] = $accounts->resetDatabaseAccountPassword($databaseAccount);
+        // Rules: one reset per account every DB_RESET_COOLDOWN_SECONDS. Each reset changes the password and
+        //        redeploys the site: repeated clicks restart it over and over with a password still in flight.
+        $cooldownKey = 'db-password-reset:'.$databaseAccount->id;
+
+        if (! Cache::add($cooldownKey, now()->addSeconds(self::DB_RESET_COOLDOWN_SECONDS)->getTimestamp(), self::DB_RESET_COOLDOWN_SECONDS)) {
+            $retryAt = (int) Cache::get($cooldownKey, 0);
+
+            throw ValidationException::withMessages([
+                'database_account' => __('panel.validation.db_reset_too_soon', [
+                    'seconds' => max(1, $retryAt - now()->getTimestamp()),
+                ]),
+            ]);
+        }
+
+        try {
+            [$account, $password] = $accounts->resetDatabaseAccountPassword($databaseAccount);
+        } catch (Throwable $exception) {
+            // MariaDB refused the change: nothing was redeployed, so a retry must not wait.
+            Cache::forget($cooldownKey);
+
+            throw $exception;
+        }
+
         $revealed = $accounts->revealDatabase($account, $password);
 
         $syncError = null;
