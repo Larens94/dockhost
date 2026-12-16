@@ -2,13 +2,14 @@
 
 // InfraOrphanContainerStopper.php — Stops leftover Docker containers that steal ${slug}-* DNS on dokploy-network.
 //
-// exports: InfraOrphanContainerStopper | InfraOrphanContainerStopper::stopForSlug(string $slug, ?string $keepComposeAppName = null): int | InfraOrphanContainerStopper::isOrphanForSlug(string $containerName, string $slug, ?string $keepComposeAppName = null): bool
+// exports: InfraOrphanContainerStopper | InfraOrphanContainerStopper::stopForSlug(string $slug, ?string $keepComposeAppName = null): int | InfraOrphanContainerStopper::orphansForSlug(string $slug, ?string $keepComposeAppName = null): array | InfraOrphanContainerStopper::isOrphanForSlug(string $containerName, string $slug, ?string $keepComposeAppName = null): bool
 // used_by: app/Services/Infra/InfrastructureProvisioner.php
 // rules:   Shared dokploy-network aliases (${slug}-mariadb etc.) must resolve to ONE live container.
 //          After compose recreate Dokploy may leave old names (infra1-mariadb) or prior appName suffixes
 //          (infra1-itxmbo-*) running; stop those before/after provision so phpMyAdmin cannot hit a ghost MariaDB.
 //          When keepComposeAppName is set (updateStack), never stop containers belonging to that compose project.
 // agent:   composer-2.5-fast | cursor | 2026-10-12 | s_orphan_dns | Stop slug DNS collisions after recreate
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_preview | orphansForSlug: same list, nothing stopped
 // message:
 
 namespace App\Services\Infra;
@@ -44,19 +45,39 @@ class InfraOrphanContainerStopper
      */
     public function stopForSlug(string $slug, ?string $keepComposeAppName = null): int
     {
+        $stopped = 0;
+
+        foreach (array_keys($this->orphansForSlug($slug, $keepComposeAppName)) as $id) {
+            try {
+                $this->dokploy->stopContainer((string) $id);
+                $stopped++;
+            } catch (Throwable) {
+            }
+        }
+
+        return $stopped;
+    }
+
+    /**
+     * Containers stopForSlug would stop. Reads only.
+     *
+     * @return array<string, string> container id => name
+     */
+    public function orphansForSlug(string $slug, ?string $keepComposeAppName = null): array
+    {
         $slug = strtolower(trim($slug));
 
         if ($slug === '') {
-            return 0;
+            return [];
         }
 
         $keep = filled($keepComposeAppName) ? strtolower(trim((string) $keepComposeAppName)) : null;
-        $stopped = 0;
+        $orphans = [];
 
         try {
             $containers = $this->dokploy->listContainers();
         } catch (Throwable) {
-            return 0;
+            return [];
         }
 
         foreach ($containers as $container) {
@@ -75,14 +96,10 @@ class InfraOrphanContainerStopper
                 continue;
             }
 
-            try {
-                $this->dokploy->stopContainer($id);
-                $stopped++;
-            } catch (Throwable) {
-            }
+            $orphans[$id] = $name;
         }
 
-        return $stopped;
+        return $orphans;
     }
 
     public function isOrphanForSlug(string $containerName, string $slug, ?string $keepComposeAppName = null): bool

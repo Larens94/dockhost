@@ -188,6 +188,8 @@ Route::middleware('auth')->group(function () {
             ->name('infrastructures.deploy-status');
         Route::get('infrastructures/{infrastructure}/dokploy-inspect', [InfrastructureController::class, 'inspect'])
             ->name('infrastructures.dokploy-inspect');
+        Route::get('infrastructures/{infrastructure}/stack-preview', [InfrastructureController::class, 'previewStack'])
+            ->name('infrastructures.stack-preview');
         Route::post('infrastructures/{infrastructure}/reset-mysql', [InfrastructureController::class, 'resetMysqlDatadir'])
             ->middleware('critical')
             ->name('infrastructures.mysql.reset');

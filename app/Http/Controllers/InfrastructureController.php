@@ -2,7 +2,7 @@
 
 // InfrastructureController.php — InfrastructureController module.
 //
-// exports: InfrastructureController | InfrastructureController::index(): Response | InfrastructureController::create(): Response | InfrastructureController::store( StoreInfrastructureRequest $request, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::show(Infrastructure $infrastructure, InfrastructureProvisioner $provisioner): Response | InfrastructureController::storeDatabaseUser( StoreInfrastructureDatabaseUserRequest $request, Infrastructure $infrastructure, AccessAccountManager $accounts, ): RedirectResponse | InfrastructureController::storeSftpUser( StoreInfrastructureSftpUserRequest $request, Infrastructure $infrastructure, AccessAccountManager $accounts, ): RedirectResponse | InfrastructureController::attachPhpmyadmin( AttachPhpmyadminDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::attachPgadmin( AttachPgadminDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::attachMinio( AttachMinioDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::inspect( Infrastructure $infrastructure, ComposeRuntimeInspector $inspector, ): JsonResponse | InfrastructureController::deployStatus( Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): JsonResponse | InfrastructureController::update( UpdateInfrastructureRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::resetMysqlDatadir( RecreateMysqlDatadirRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::destroy( DestroyInfrastructureRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse
+// exports: InfrastructureController | InfrastructureController::index(): Response | InfrastructureController::create(): Response | InfrastructureController::store( StoreInfrastructureRequest $request, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::show(Infrastructure $infrastructure, InfrastructureProvisioner $provisioner): Response | InfrastructureController::storeDatabaseUser( StoreInfrastructureDatabaseUserRequest $request, Infrastructure $infrastructure, AccessAccountManager $accounts, ): RedirectResponse | InfrastructureController::storeSftpUser( StoreInfrastructureSftpUserRequest $request, Infrastructure $infrastructure, AccessAccountManager $accounts, ): RedirectResponse | InfrastructureController::attachPhpmyadmin( AttachPhpmyadminDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::attachPgadmin( AttachPgadminDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::attachMinio( AttachMinioDomainRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::inspect( Infrastructure $infrastructure, ComposeRuntimeInspector $inspector, ): JsonResponse | InfrastructureController::deployStatus( Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): JsonResponse | InfrastructureController::previewStack( UpdateInfrastructureRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): JsonResponse | InfrastructureController::update( UpdateInfrastructureRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::resetMysqlDatadir( RecreateMysqlDatadirRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse | InfrastructureController::destroy( DestroyInfrastructureRequest $request, Infrastructure $infrastructure, InfrastructureProvisioner $provisioner, ): RedirectResponse
 // used_by: routes/web.php
 // rules:   Panel owns infra CRUD UI; Dokploy owns Swarm/git/deploy/logs via Services\Dokploy + Services\Infra.
 //          One infra = one Dokploy compose on shared dokploy-network; isolated_networks stays false on create.
@@ -12,6 +12,7 @@
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | added architecture rules for agents
 //          composer | cursor | 2026-09-21 | s_20260921_shared_net | Drop isolated_networks create guidance
 //          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Pass mysql_datadir_reset_enabled to Show
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_preview | previewStack JSON for the confirm dialog
 
 namespace App\Http\Controllers;
 
@@ -230,6 +231,21 @@ class InfrastructureController extends Controller
                 'last_deployment' => null,
                 'containers' => [],
             ], 422);
+        }
+    }
+
+    public function previewStack(
+        UpdateInfrastructureRequest $request,
+        Infrastructure $infrastructure,
+        InfrastructureProvisioner $provisioner,
+    ): JsonResponse {
+        try {
+            return response()->json($provisioner->previewStack(
+                $infrastructure,
+                $request->validated('enabled_services'),
+            ));
+        } catch (RuntimeException $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
         }
     }
 

@@ -333,8 +333,38 @@ const toggleOptional = (key) => {
     submit();
 };
 
-const submit = () => {
+const previewing = ref(false);
+
+const loadStackPreview = async () => {
+    const query = new URLSearchParams();
+    form.enabled_services.forEach((key) => query.append('enabled_services[]', key));
+
+    try {
+        const response = await fetch(`/infrastructures/${props.infrastructure.id}/stack-preview?${query}`, {
+            headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+            },
+        });
+        const payload = await response.json();
+
+        return response.ok ? payload : { error: payload.message || t('stack_preview.unreachable') };
+    } catch {
+        return { error: t('stack_preview.unreachable') };
+    }
+};
+
+const submit = async () => {
+    if (previewing.value) {
+        return;
+    }
+
+    previewing.value = true;
+    const preview = await loadStackPreview();
+    previewing.value = false;
+
     askCriticalPassword({
+        preview,
         message: t('critical.update_stack', { slug: props.infrastructure.slug }),
         form,
         send: (options) => form.put(actionUrl(`/infrastructures/${props.infrastructure.id}`), options),
@@ -831,7 +861,7 @@ const sftpPublicHost = computed(() => {
                 <ServicePicker
                     :services="services"
                     :selected="form.enabled_services"
-                    :disabled="form.processing || !infrastructure.dokploy_compose_id"
+                    :disabled="form.processing || previewing || !infrastructure.dokploy_compose_id"
                     @toggle="toggleOptional"
                 />
                 <p v-if="form.errors.enabled_services" class="text-sm break-words text-red-600 [overflow-wrap:anywhere]">
@@ -840,9 +870,9 @@ const sftpPublicHost = computed(() => {
                 <button
                     type="submit"
                     class="rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
-                    :disabled="form.processing || !infrastructure.dokploy_compose_id"
+                    :disabled="form.processing || previewing || !infrastructure.dokploy_compose_id"
                 >
-                    {{ t('infrastructures.update_stack') }}
+                    {{ previewing ? t('stack_preview.checking') : t('infrastructures.update_stack') }}
                 </button>
             </form>
         </section>

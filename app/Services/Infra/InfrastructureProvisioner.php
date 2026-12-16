@@ -2,7 +2,7 @@
 
 // InfrastructureProvisioner.php — Creates/updates one Dokploy compose per infra slug.
 //
-// exports: InfrastructureProvisioner | InfrastructureProvisioner::provision(array $attributes): Infrastructure | InfrastructureProvisioner::destroy(Infrastructure $infrastructure): void | InfrastructureProvisioner::updateStack(Infrastructure $infrastructure, ?array $enabledServices = null): Infrastructure | InfrastructureProvisioner::resetMysqlDatadir(Infrastructure $infrastructure): Infrastructure | InfrastructureProvisioner::attachPhpmyadminDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::attachPgadminDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::attachMinioDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::refreshDeployStatus(Infrastructure $infrastructure): array
+// exports: InfrastructureProvisioner | InfrastructureProvisioner::provision(array $attributes): Infrastructure | InfrastructureProvisioner::destroy(Infrastructure $infrastructure): void | InfrastructureProvisioner::updateStack(Infrastructure $infrastructure, ?array $enabledServices = null): Infrastructure | InfrastructureProvisioner::previewStack(Infrastructure $infrastructure, ?array $enabledServices = null): array | InfrastructureProvisioner::resetMysqlDatadir(Infrastructure $infrastructure): Infrastructure | InfrastructureProvisioner::attachPhpmyadminDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::attachPgadminDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::attachMinioDomain(Infrastructure $infrastructure, ?string $host = null, bool $redeploy = true): Infrastructure | InfrastructureProvisioner::refreshDeployStatus(Infrastructure $infrastructure): array
 // used_by: app/Http/Controllers/InfrastructureController.php
 // rules:   One infra slug = one Dokploy compose; ALL services on shared dokploy-network (aliases ${slug}-mariadb etc.).
 //          NEVER call InfraDataNetworks::ensure; NEVER render ComposeTemplate with isolatedNetworks=true.
@@ -14,11 +14,12 @@
 //          NEVER call cleanUnusedVolumes: it prunes unused volumes of every project on the server.
 //          purgeDokploySlug + updateStack MUST stop orphan Docker containers that still claim ${slug}-mariadb etc.
 //          (Dokploy compose.delete alone can leave legacy infra1-mariadb / prior appName suffixes on dokploy-network).
-// agent:   composer-2.5-fast | cursor | 2026-10-10 | s_pma_uri_slash | Bake phpMyAdmin Absolute URI from phpmyadmin_domain
-//          composer-2.5-fast | cursor | 2026-10-11 | s_no_secret_regen | Never invent MySQL passwords on updateStack for existing compose
+//          previewStack is read-only: no panel write, no Dokploy POST, no secret in the result.
+// agent:   composer-2.5-fast | cursor | 2026-10-11 | s_no_secret_regen | Never invent MySQL passwords on updateStack for existing compose
 //          composer-2.5-fast | cursor | 2026-10-12 | s_pma_uri_always | Always bake PMA_ABSOLUTE_URI; rebake compose after public domain attach
 //          composer-2.5-fast | cursor | 2026-10-12 | s_orphan_dns | Stop orphan slug DNS containers on purge/updateStack
 //          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | No docker-wide volume prune; datadir reset keeps old volume
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_preview | previewStack: what updateStack would restart
 // message: Isolated-network split was a misunderstanding; Fabrizio recreates stacks on Dokploy after deploy.
 
 namespace App\Services\Infra;
@@ -342,6 +343,60 @@ class InfrastructureProvisioner
         $this->attachMissingPublicDomains($infrastructure->refresh());
 
         return $infrastructure->refresh();
+    }
+
+    /**
+     * What updateStack would change, service by service.
+     *
+     * Rules:   Read-only. Must render with the same inputs as updateStack, or the preview lies.
+     *
+     * @param  list<string>|null  $enabledServices
+     * @return array{services: list<array{key: string, status: string, parts: list<string>}>, shared: list<string>, orphans: list<string>}
+     */
+    public function previewStack(Infrastructure $infrastructure, ?array $enabledServices = null): array
+    {
+        $composeId = $this->liveComposeId($infrastructure);
+
+        if (! is_string($composeId) || $composeId === '') {
+            throw new RuntimeException(__('panel.stack_preview.not_managed'));
+        }
+
+        if (! filled($infrastructure->mysql_root_password) || ! filled($infrastructure->mysql_admin_password)) {
+            throw new RuntimeException(__('panel.stack_preview.credentials_missing'));
+        }
+
+        try {
+            $compose = $this->dokploy->getCompose($composeId);
+        } catch (Throwable) {
+            throw new RuntimeException(__('panel.stack_preview.unreachable'));
+        }
+
+        $current = $compose['composeFile'] ?? null;
+
+        if (! is_string($current) || trim($current) === '') {
+            throw new RuntimeException(__('panel.stack_preview.unreachable'));
+        }
+
+        $sftpHostPort = (int) ($infrastructure->sftp_host_port ?: $this->sftpHostPort($infrastructure->slug));
+        [$secrets] = $this->secretsFor($infrastructure, $sftpHostPort);
+
+        $next = $this->composeTemplate->render(
+            $infrastructure->slug,
+            $sftpHostPort,
+            $this->composeTemplate->normalizeEnabled($enabledServices ?? $infrastructure->enabled_services),
+            $secrets,
+            false,
+        );
+
+        $appName = $compose['appName'] ?? $compose['name'] ?? null;
+
+        return [
+            ...(new ComposeDiff)->compare($current, $next),
+            'orphans' => array_values($this->resolveOrphanContainerStopper()->orphansForSlug(
+                $infrastructure->slug,
+                is_string($appName) && $appName !== '' ? $appName : $infrastructure->slug,
+            )),
+        ];
     }
 
     /**
@@ -799,25 +854,27 @@ class InfrastructureProvisioner
     /**
      * Re-link dokploy_compose_id from project.one when Dokploy was recreated manually.
      */
-    private function refreshStoredComposeId(Infrastructure $infrastructure): Infrastructure
+    private function liveComposeId(Infrastructure $infrastructure): ?string
     {
+        $stored = $infrastructure->dokploy_compose_id;
         $projectId = $infrastructure->dokploy_project_id;
 
         if (! is_string($projectId) || $projectId === '') {
-            return $infrastructure;
+            return $stored;
         }
 
         try {
             $composeIds = $this->dokploy->composeIdsFromProject($this->dokploy->getProject($projectId));
         } catch (Throwable) {
-            return $infrastructure;
+            return $stored;
         }
 
-        if ($composeIds === []) {
-            return $infrastructure;
-        }
+        return $composeIds[0] ?? $stored;
+    }
 
-        $composeId = $composeIds[0];
+    private function refreshStoredComposeId(Infrastructure $infrastructure): Infrastructure
+    {
+        $composeId = $this->liveComposeId($infrastructure);
 
         if ($composeId !== $infrastructure->dokploy_compose_id) {
             $infrastructure->update(['dokploy_compose_id' => $composeId]);

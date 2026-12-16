@@ -13,7 +13,7 @@ import { shallowRef } from 'vue';
 export const criticalRequest = shallowRef(null);
 
 /**
- * @param {{ message: string, form: object, send: (options: object) => void, options?: object, onCancel?: () => void }} request
+ * @param {{ message: string, form: object, send: (options: object) => void, options?: object, onCancel?: () => void, preview?: object }} request
  */
 export function askCriticalPassword(request) {
     criticalRequest.value = request;
