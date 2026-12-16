@@ -18,6 +18,7 @@
 //          composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Cast reveal ids to int for Vue filters
 //          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Reset keeps alias tenant DB grants
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Check the SFTP sidecar before creating or deleting a user
+//          claude-fable-5-2 | anthropic | 2026-12-17 | s_20261217_names | A refused SFTP user leaves no row behind
 
 namespace App\Services\Hosting;
 
@@ -30,6 +31,7 @@ use App\Models\SftpUser;
 use App\Services\Infra\MysqlProvisioner;
 use App\Services\Infra\PostgresProvisioner;
 use App\Services\Infra\SftpDaemonSync;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -304,17 +306,19 @@ class AccessAccountManager
         // Jail = /data/{username} (atmoz ChrootDirectory /home/%u on the shared volume).
         $homePath = rtrim($infrastructure->storage_root, '/').'/'.$username;
 
-        $user = SftpUser::query()->create([
-            'domain_id' => $domain?->id,
-            'infrastructure_id' => $infrastructure->id,
-            'username' => $username,
-            'password_encrypted' => $password,
-            'home_path' => $homePath,
-        ]);
+        return DB::transaction(function () use ($domain, $infrastructure, $username, $password, $homePath): SftpUser {
+            $user = SftpUser::query()->create([
+                'domain_id' => $domain?->id,
+                'infrastructure_id' => $infrastructure->id,
+                'username' => $username,
+                'password_encrypted' => $password,
+                'home_path' => $homePath,
+            ]);
 
-        $this->sftpDaemonSync->syncToContainer($user);
+            $this->sftpDaemonSync->syncToContainer($user);
 
-        return $user;
+            return $user;
+        });
     }
 
     private function requireInfrastructure(Domain $domain): Infrastructure

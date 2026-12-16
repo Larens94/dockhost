@@ -9,6 +9,7 @@
 //          DB CREATE goes to shared infra engines (Mysql/PostgresProvisioner), never mariadb.create per site.
 //          Site DB users: user@'%' GRANT on that one database only (never *.*). Attach uses dokploy-network hostnames.
 //          Site DB passwords are [A-Za-z0-9] only. Symbols such as # and $ are stripped or expanded when Dokploy injects the env, and migrate then gets 1045.
+//          Names made from the fqdn are shortened and lose dots and dashes: always take them from freeName(), or a new site resets the DB password of another one.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | hosting orchestration rules
 //          composer | cursor | 2026-09-21 | s_20260921_shared_net | GRANT + shared-network attach rules
@@ -17,6 +18,7 @@
 //          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Hosting-only domains can create a generic Dokploy app
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Attach restores the stack on failure and refuses duplicate applications
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Check the SFTP sidecar before creating or deleting anything
+//          claude-fable-5-2 | anthropic | 2026-12-17 | s_20261217_names | freeName: no folder, database or user shared by similar domains
 
 namespace App\Services\Hosting;
 
@@ -35,6 +37,7 @@ use App\Services\Dokploy\DokployClient;
 use App\Services\Infra\MysqlProvisioner;
 use App\Services\Infra\PostgresProvisioner;
 use App\Services\Infra\SftpDaemonSync;
+use Closure;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -266,8 +269,14 @@ class DomainProvisioner
             ]);
         }
 
-        $databaseName = $this->identifier('d_'.$domain->fqdn, $engine === DatabaseEngine::Postgres ? 63 : 64);
-        $databaseUsername = $this->identifier('u_'.$domain->fqdn, $engine === DatabaseEngine::Postgres ? 63 : 32);
+        $databaseName = $this->freeName('d_', $domain->fqdn, $engine === DatabaseEngine::Postgres ? 63 : 64, fn (string $name): bool => DatabaseAccount::query()
+            ->where('database_name', $name)
+            ->where('domain_id', '!=', $domain->id)
+            ->exists());
+        $databaseUsername = $this->freeName('u_', $domain->fqdn, $engine === DatabaseEngine::Postgres ? 63 : 32, fn (string $name): bool => DatabaseAccount::query()
+            ->where('username', $name)
+            ->where('domain_id', '!=', $domain->id)
+            ->exists());
         $databasePassword = Str::password(24, symbols: false);
 
         if ($engine === DatabaseEngine::Mysql) {
@@ -322,7 +331,7 @@ class DomainProvisioner
         string $fqdn,
         Infrastructure $infrastructure,
     ): void {
-        $username = $this->identifier('sftp_'.$fqdn, 32);
+        $username = $this->freeName('sftp_', $fqdn, 32, fn (string $name): bool => SftpUser::query()->where('username', $name)->exists());
         // atmoz jails to /home/{username} which is /data/{username} on the shared volume.
         $storagePath = rtrim($infrastructure->storage_root, '/').'/'.$username;
 
@@ -345,6 +354,33 @@ class DomainProvisioner
         ]);
 
         $this->sftpDaemonSync->syncToContainer($sftpUser);
+    }
+
+    /**
+     * Name derived from the fqdn, with a short fingerprint when another site already uses it.
+     *
+     * Rules:   «mio-negozio.it» and «mio.negozio.it» normalize to the same name, and so do long domains with the same start.
+     *
+     * @param  Closure(string): bool  $isTaken
+     */
+    private function freeName(string $prefix, string $fqdn, int $maxLength, Closure $isTaken): string
+    {
+        $name = $this->identifier($prefix.$fqdn, $maxLength);
+
+        if (! $isTaken($name)) {
+            return $name;
+        }
+
+        $suffix = '_'.substr(sha1(Str::lower($fqdn)), 0, 8);
+        $name = rtrim($this->identifier($prefix.$fqdn, $maxLength - strlen($suffix)), '_').$suffix;
+
+        if ($isTaken($name)) {
+            throw ValidationException::withMessages([
+                'fqdn' => __('panel.validation.name_taken', ['name' => $name]),
+            ]);
+        }
+
+        return $name;
     }
 
     private function identifier(string $source, int $maxLength): string

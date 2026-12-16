@@ -10,10 +10,12 @@ import http.client
 import http.server
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
 import threading
+import time
 
 base = os.path.realpath(tempfile.mkdtemp())
 data = os.path.join(base, "data")
@@ -49,7 +51,7 @@ def put(rel: str, mode: int = 0o644) -> str:
     return path
 
 
-server = http.server.HTTPServer(("127.0.0.1", 0), module["Handler"])
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), module["Handler"])
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
@@ -109,6 +111,59 @@ call("POST", "/sync", {"users": [user("shop", 10001), user("late", 10003)], "dir
 out["late_owner"] = owners.get(os.path.realpath(old))
 out["late_mode"] = oct(stat.S_IMODE(real_lstat(old).st_mode))
 out["outside_untouched"] = os.path.realpath(outside) not in owners and stat.S_IMODE(real_lstat(outside).st_mode) == 0o600
+
+# A broken link does not hide the folder.
+os.symlink("/does/not/exist", os.path.join(data, "shop/storage/broken"))
+status, listing = call("POST", "/files/list", {"jail": "shop", "path": "storage"})
+out["broken_link_listed"] = status == 200 and "broken" in [entry["name"] for entry in listing["entries"]]
+
+# One folder that cannot be prepared stops neither the others nor who already had access.
+conf = os.path.join(etc, "users.conf")
+put("bad/storage")
+os.remove(os.path.join(data, "late/storage/link"))
+everyone = [user("shop", 10001), user("late", 10003)]
+out["failed"] = call("POST", "/sync", {"users": [user("bad", 10004), *everyone, user("fresh", 10005)], "directories": directories("bad", "fresh")})[1]
+out["conf_after_failure"] = [line.split(":")[0] for line in open(conf, encoding="utf-8").read().splitlines()]
+
+# A user whose stored folder is the folder of another site takes nothing from it.
+call("POST", "/sync", {"users": [*everyone, {**user("thief", 10006), "directory": data + "/shop"}], "directories": []})
+out["shop_still_there"] = os.path.isfile(log)
+
+# A crash while writing leaves the previous list in place.
+before = open(conf, encoding="utf-8").read()
+real_replace = os.replace
+
+
+def crash(*_):
+    raise OSError("crash")
+
+
+os.replace = crash
+out["crash_status"] = call("POST", "/sync", {"users": [], "directories": []})[0]
+os.replace = real_replace
+out["conf_survives_crash"] = open(conf, encoding="utf-8").read() == before
+
+# A stalled client does not block the others.
+stalled = socket.create_connection(("127.0.0.1", server.server_port))
+stalled.sendall(b"POST /sync HTTP/1.1\r\nAuthorization: Bearer prova\r\nContent-Length: 100\r\n\r\n")
+time.sleep(0.2)
+out["sync_while_stalled"] = call("POST", "/sync", {"users": everyone, "directories": []})[0]
+stalled.close()
+
+# An interrupted upload leaves no half file, and an existing file is never replaced or removed.
+half = socket.create_connection(("127.0.0.1", server.server_port))
+half.sendall(b"POST /files/upload HTTP/1.1\r\nAuthorization: Bearer prova\r\nX-Jail: shop\r\nX-Relative-Dir: storage/app\r\nX-Filename: half.bin\r\nContent-Length: 100\r\n\r\nabc")
+half.shutdown(socket.SHUT_WR)
+half.recv(1024)
+half.close()
+out["half_upload_removed"] = not os.path.exists(os.path.join(data, "shop/storage/app/half.bin"))
+again = call("POST", "/files/upload", raw=b"nuovo", headers={"X-Jail": "shop", "X-Relative-Dir": "storage/app/public/uploads", "X-Filename": "a.png"})[0]
+out["existing_upload"] = [again, open(image, encoding="utf-8").read()]
+
+# No way in without the right token, above all when none is configured.
+out["wrong_token"] = call("POST", "/sync", headers={"Authorization": "Bearer x"})[0]
+module["TOKEN"] = ""
+out["empty_token"] = [call("POST", "/sync", headers={"Authorization": value})[0] for value in ("Bearer ", "Bearer", "")]
 
 server.shutdown()
 print(json.dumps(out))

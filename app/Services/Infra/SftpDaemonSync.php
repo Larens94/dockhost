@@ -14,6 +14,7 @@
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | sidecar + secrets rules
 //          composer-2.5-fast | cursor | 2026-10-11 | s_sftp_jail | Per-user uid + directory relocate into /data/{username}
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | assertKeepsSiteFiles: refuse sidecars that re-own the files of every site
+//          claude-fable-5-2 | anthropic | 2026-12-17 | s_20261217_names | Read the users the sidecar could not prepare
 
 namespace App\Services\Infra;
 
@@ -23,6 +24,7 @@ use App\Services\Dokploy\DokployClient;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -114,7 +116,7 @@ class SftpDaemonSync
         ];
 
         try {
-            Http::timeout(15)
+            $response = Http::timeout(15)
                 ->withToken($token)
                 ->acceptJson()
                 ->post($infrastructure->sftpSyncUrl(), $payload)
@@ -129,7 +131,26 @@ class SftpDaemonSync
             ]);
         }
 
-        $this->alignHomesToJail($infrastructure, $users);
+        // Rules: one broken folder must not stop the sync of the other sites: only its own user gets the error.
+        $failed = array_filter((array) $response->json('failed'), is_string(...));
+
+        if ($failed !== []) {
+            Log::warning('sftp-sync: cartelle non preparate', [
+                'infrastructure' => $infrastructure->slug,
+                'usernames' => array_values($failed),
+            ]);
+        }
+
+        if ($fallbackUser instanceof SftpUser && in_array($fallbackUser->username, $failed, true)) {
+            throw ValidationException::withMessages([
+                'username' => __('panel.validation.sftp_failed', ['username' => $fallbackUser->username]),
+            ]);
+        }
+
+        $this->alignHomesToJail(
+            $infrastructure,
+            $users->reject(fn (SftpUser $sftpUser): bool => in_array($sftpUser->username, $failed, true)),
+        );
         $this->restartSftpDaemon($infrastructure);
     }
 

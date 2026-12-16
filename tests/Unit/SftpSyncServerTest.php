@@ -43,6 +43,17 @@ class SftpSyncServerTest extends TestCase
         );
         $this->assertSame([10003, '0o664'], [$result['late_owner'], $result['late_mode']]);
         $this->assertTrue($result['outside_untouched']);
+
+        $this->assertTrue($result['broken_link_listed']);
+        $this->assertSame(['ok' => false, 'failed' => ['bad']], $result['failed']);
+        $this->assertSame(['shop', 'late', 'fresh'], $result['conf_after_failure']);
+        $this->assertTrue($result['shop_still_there']);
+        $this->assertSame([500, true], [$result['crash_status'], $result['conf_survives_crash']]);
+        $this->assertSame(200, $result['sync_while_stalled']);
+        $this->assertTrue($result['half_upload_removed']);
+        $this->assertSame([400, 'x'], $result['existing_upload']);
+        $this->assertSame(401, $result['wrong_token']);
+        $this->assertSame([401, 401, 401], $result['empty_token']);
     }
 
     public function test_script_survives_compose_interpolation(): void

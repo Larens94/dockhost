@@ -132,7 +132,7 @@ class DomainStorageWiringService
         }
 
         if ($syncSftp) {
-            $this->sftpDaemonSync->writeUsersFile($infrastructure);
+            $this->sftpDaemonSync->writeUsersFile($infrastructure, $domain->sftpUsers->first());
         }
 
         $envUpdated = false;
