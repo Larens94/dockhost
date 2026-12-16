@@ -15,6 +15,8 @@
 // agent:   composer-2.5-fast | cursor | 2026-09-25 | s_smtp_test | POST panel/smtp/test admin SMTP test mail.
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_delete_space | DELETE subscriptions/{subscription}.
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Authenticated account/locale session language.
+// agent:   grok-4.7 | cursor | 2026-10-21 | s_generic_service | POST domains/{domain}/service.
+// agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | «critical» on routes that delete sites or overwrite databases.
 
 use App\Http\Controllers\Account\LocaleController;
 use App\Http\Controllers\Account\TwoFactorAuthenticationController;
@@ -89,22 +91,27 @@ Route::middleware('auth')->group(function () {
     Route::post('domains/{domain}/database-users/{databaseAccount}/reset-password', [DomainController::class, 'resetDatabaseAccountPassword'])
         ->name('domains.database-users.reset-password');
     Route::delete('domains/{domain}/database-users/{databaseAccount}', [DomainController::class, 'destroyDatabaseAccount'])
+        ->middleware('critical')
         ->name('domains.database-users.destroy');
     Route::post('domains/{domain}/backups/database', [DomainController::class, 'storeDatabaseBackup'])
         ->name('domains.backups.database.store');
     Route::post('domains/{domain}/backups/settings', [DomainController::class, 'updateBackupSettings'])
         ->name('domains.backups.settings');
     Route::post('domains/{domain}/backups/{backup}/restore', [DomainController::class, 'restoreDatabaseBackup'])
+        ->middleware('critical')
         ->name('domains.backups.restore');
     Route::post('domains/{domain}/backups/dokploy/restore', [DomainController::class, 'restoreDokployBackupFile'])
+        ->middleware('critical')
         ->name('domains.backups.dokploy.restore');
     Route::post('domains/{domain}/database/import', [DomainController::class, 'importDatabaseDump'])
+        ->middleware('critical')
         ->name('domains.database.import');
     Route::post('domains/{domain}/aliases', [DomainController::class, 'storeAlias'])
         ->name('domains.aliases.store');
     Route::delete('domains/{domain}/aliases/{alias}', [DomainController::class, 'destroyAlias'])
         ->name('domains.aliases.destroy');
     Route::post('domains/{domain}/align-from', [DomainController::class, 'alignFromDomain'])
+        ->middleware('critical')
         ->name('domains.align-from');
     Route::post('domains/{domain}/sftp-users', [DomainController::class, 'storeSftpUser'])
         ->name('domains.sftp-users.store');
@@ -122,6 +129,8 @@ Route::middleware('auth')->group(function () {
         ->name('domains.sftp-files.download');
     Route::post('domains/{domain}/laravel', [DomainController::class, 'attachLaravel'])
         ->name('domains.laravel.store');
+    Route::post('domains/{domain}/service', [DomainController::class, 'attachGeneric'])
+        ->name('domains.service.store');
     Route::post('domains/{domain}/laravel/align-env', [DomainController::class, 'alignLaravelEnv'])
         ->name('domains.laravel.align-env');
     Route::post('domains/{domain}/laravel/deploy-config', [DomainController::class, 'applyLaravelDeployConfig'])
@@ -162,7 +171,9 @@ Route::middleware('auth')->group(function () {
             'show',
             'update',
             'destroy',
-        ]);
+        ])
+            ->middlewareFor('destroy', 'critical')
+            ->middlewareFor('update', 'critical:enabled_services');
         Route::post('infrastructures/{infrastructure}/phpmyadmin-domain', [InfrastructureController::class, 'attachPhpmyadmin'])
             ->name('infrastructures.phpmyadmin.store');
         Route::post('infrastructures/{infrastructure}/pgadmin-domain', [InfrastructureController::class, 'attachPgadmin'])
@@ -178,6 +189,7 @@ Route::middleware('auth')->group(function () {
         Route::get('infrastructures/{infrastructure}/dokploy-inspect', [InfrastructureController::class, 'inspect'])
             ->name('infrastructures.dokploy-inspect');
         Route::post('infrastructures/{infrastructure}/reset-mysql', [InfrastructureController::class, 'resetMysqlDatadir'])
+            ->middleware('critical')
             ->name('infrastructures.mysql.reset');
         Route::post('infrastructures/{infrastructure}/heal-mysql', [InfrastructureController::class, 'healMysqlCredentials'])
             ->name('infrastructures.mysql.heal');
@@ -207,7 +219,8 @@ Route::middleware('auth')->group(function () {
             'show',
             'update',
             'destroy',
-        ]);
+        ])
+            ->middlewareFor('destroy', 'critical');
 
         Route::post('customers/{customer}/subscriptions', [SubscriptionController::class, 'store'])
             ->name('customers.subscriptions.store');
@@ -220,6 +233,7 @@ Route::middleware('auth')->group(function () {
         Route::put('domains/{domain}', [DomainController::class, 'update'])
             ->name('domains.update');
         Route::delete('domains/{domain}', [DomainController::class, 'destroy'])
+            ->middleware('critical')
             ->name('domains.destroy');
 
         Route::get('laravel-toolkit', [LaravelToolkitController::class, 'index'])

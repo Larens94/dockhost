@@ -6,6 +6,7 @@
   agent:   codedna-cli (no-llm) | unknown | 2026-09-21 | unknown | initial CodeDNA annotation pass
            composer-2.5-fast | cursor | 2026-10-11 | s_prod_foundations | Ambienti tab + heal MariaDB (no wipe)
            claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Hide datadir reset unless enabled in config
+  agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
 -->
 
 <script setup>
@@ -13,6 +14,8 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Link, useForm, usePage } from '@inertiajs/vue3';
 import { usePanelTranslations } from '../../composables/usePanelTranslations';
 import ServicePicker from '../../Components/ServicePicker.vue';
+import CriticalPasswordField from '../../Components/CriticalPasswordField.vue';
+import { askCriticalPassword } from '../../composables/useCriticalAction';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 const { t } = usePanelTranslations();
@@ -162,9 +165,11 @@ const sftpUserForm = useForm({
 });
 const deleteForm = useForm({
     slug: '',
+    critical_password: '',
 });
 const resetMysqlForm = useForm({
     slug: '',
+    critical_password: '',
 });
 const revealed = computed(() => {
     const credential = page.props.flash?.revealed_credential ?? page.props.revealedCredential;
@@ -329,7 +334,13 @@ const toggleOptional = (key) => {
 };
 
 const submit = () => {
-    form.put(actionUrl(`/infrastructures/${props.infrastructure.id}`), { preserveScroll: true });
+    askCriticalPassword({
+        message: t('critical.update_stack', { slug: props.infrastructure.slug }),
+        form,
+        send: (options) => form.put(actionUrl(`/infrastructures/${props.infrastructure.id}`), options),
+        options: { preserveScroll: true },
+        onCancel: () => form.reset('enabled_services'),
+    });
 };
 
 const deploySnapshot = ref(null);
@@ -1251,6 +1262,16 @@ const sftpPublicHost = computed(() => {
                             {{ resetMysqlForm.errors.slug }}
                         </p>
                     </div>
+                    <CriticalPasswordField
+                        id="delete-infra-password"
+                        v-model="deleteForm.critical_password"
+                        :error="deleteForm.errors.critical_password"
+                    />
+                    <CriticalPasswordField
+                        id="reset-mysql-password"
+                        v-model="resetMysqlForm.critical_password"
+                        :error="resetMysqlForm.errors.critical_password"
+                    />
                     <div class="flex justify-end gap-2">
                         <button
                             type="button"
@@ -1263,7 +1284,7 @@ const sftpPublicHost = computed(() => {
                         <button
                             type="submit"
                             class="rounded-lg bg-amber-800 px-3.5 py-2 text-sm font-medium text-white hover:bg-amber-900 disabled:opacity-50"
-                            :disabled="resetMysqlForm.processing || !resetMysqlSlugMatches"
+                            :disabled="resetMysqlForm.processing || !resetMysqlSlugMatches || !resetMysqlForm.critical_password"
                         >
                             {{ t('infrastructures.reset_submit') }}
                         </button>
@@ -1309,7 +1330,7 @@ const sftpPublicHost = computed(() => {
                         <button
                             type="submit"
                             class="rounded-lg bg-red-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
-                            :disabled="deleteForm.processing || !slugMatches"
+                            :disabled="deleteForm.processing || !slugMatches || !deleteForm.critical_password"
                         >
                             {{ t('common.delete') }}
                         </button>

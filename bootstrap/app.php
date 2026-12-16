@@ -6,9 +6,11 @@
 // used_by: public/index.php
 // rules:   SetLocale runs on the web group before HandleInertiaRequests so shared translations match the session.
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Apply session locale on each web request.
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Alias «critical», password never flashed
 
 use App\Http\Middleware\EnsureUserIsAdmin;
 use App\Http\Middleware\HandleInertiaRequests;
+use App\Http\Middleware\RequireCriticalPassword;
 use App\Http\Middleware\SetLocale;
 use App\Models\User;
 use Illuminate\Console\Scheduling\Schedule;
@@ -40,6 +42,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'admin' => EnsureUserIsAdmin::class,
+            'critical' => RequireCriticalPassword::class,
         ]);
 
         $middleware->redirectGuestsTo(fn () => route('login'));
@@ -54,6 +57,9 @@ return Application::configure(basePath: dirname(__DIR__))
         });
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // Rules: a refused form flashes its input to the session; the critical password must never be stored there.
+        $exceptions->dontFlash([RequireCriticalPassword::FIELD]);
+
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );

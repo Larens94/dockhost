@@ -9,12 +9,15 @@
            composer-2.5-fast | cursor | 2026-10-12 | s_db_import_ui | SQL import modal + client size guard
            composer-2.5 | cursor | 2026-10-15 | s_domain_show_layout | Align domain show with panel full-width layout and cards
            claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Confirm DB reset, show database_account errors
+           grok-4.7 | cursor | 2026-10-21 | s_generic_service | Button creates a generic Dokploy service from hosting-only domains
+  agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
 -->
 
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { Link, useForm, usePage } from '@inertiajs/vue3';
 import { usePanelTranslations } from '../../composables/usePanelTranslations';
+import { askCriticalPassword } from '../../composables/useCriticalAction';
 import AppLayout from '../../Layouts/AppLayout.vue';
 
 const { t } = usePanelTranslations();
@@ -426,28 +429,32 @@ const importDatabaseDump = () => {
         return;
     }
 
-    importModalPhase.value = 'processing';
-    importModalMessage.value = '';
-    importModalOpen.value = true;
-
-    importDumpForm.post(actionUrl(`/domains/${props.domain.id}/database/import`), {
-        preserveScroll: true,
-        forceFormData: true,
-        onSuccess: (page) => {
-            importModalPhase.value = 'success';
-            importModalMessage.value =
-                page.props.flash?.success || t('domains.show.import_dump_done', { id: '—' });
-            importDumpForm.reset();
-            importDumpForm.confirm_overwrite = false;
-            importDumpForm.allow_overwrite_production = false;
-        },
-        onError: () => {
-            importModalPhase.value = 'error';
-            importModalMessage.value =
-                importDumpForm.errors.dump
-                || importDumpForm.errors.confirm_overwrite
-                || importDumpForm.errors.allow_overwrite_production
-                || t('domains.show.import_dump_failed', { error: '' });
+    askCriticalPassword({
+        message: t('critical.import', { fqdn: props.domain.fqdn }),
+        form: importDumpForm,
+        send: (options) =>
+            importDumpForm.post(actionUrl(`/domains/${props.domain.id}/database/import`), options),
+        options: {
+            preserveScroll: true,
+            forceFormData: true,
+            onSuccess: (page) => {
+                importModalPhase.value = 'success';
+                importModalMessage.value =
+                    page.props.flash?.success || t('domains.show.import_dump_done', { id: '—' });
+                importModalOpen.value = true;
+                importDumpForm.reset();
+                importDumpForm.confirm_overwrite = false;
+                importDumpForm.allow_overwrite_production = false;
+            },
+            onError: (errors) => {
+                importModalPhase.value = 'error';
+                importModalMessage.value =
+                    errors.dump
+                    || errors.confirm_overwrite
+                    || errors.allow_overwrite_production
+                    || t('domains.show.import_dump_failed', { error: '' });
+                importModalOpen.value = true;
+            },
         },
     });
 };
@@ -457,24 +464,27 @@ const saveBackupSettings = () => {
 };
 
 const restoreDatabaseBackup = (backupId) => {
-    if (!window.confirm(t('domains.show.backup_restore_confirm', { fqdn: props.domain.fqdn }))) {
-        return;
-    }
+    const form = useForm({});
 
-    useForm({}).post(actionUrl(`/domains/${props.domain.id}/backups/${backupId}/restore`), {
-        preserveScroll: true,
+    askCriticalPassword({
+        message: t('domains.show.backup_restore_confirm', { fqdn: props.domain.fqdn }),
+        form,
+        send: (options) =>
+            form.post(actionUrl(`/domains/${props.domain.id}/backups/${backupId}/restore`), options),
+        options: { preserveScroll: true },
     });
 };
 
 const restoreDokployBackupFile = (backupFile) => {
-    if (!window.confirm(t('domains.show.backup_restore_confirm', { fqdn: props.domain.fqdn }))) {
-        return;
-    }
+    const form = useForm({ backup_file: backupFile });
 
-    useForm({ backup_file: backupFile }).post(
-        actionUrl(`/domains/${props.domain.id}/backups/dokploy/restore`),
-        { preserveScroll: true },
-    );
+    askCriticalPassword({
+        message: t('domains.show.backup_restore_confirm', { fqdn: props.domain.fqdn }),
+        form,
+        send: (options) =>
+            form.post(actionUrl(`/domains/${props.domain.id}/backups/dokploy/restore`), options),
+        options: { preserveScroll: true },
+    });
 };
 
 const formatBackupBytes = (size) => {
@@ -507,7 +517,12 @@ const dokployS3Catalog = computed(
 );
 
 const alignFromDomain = () => {
-    alignForm.post(actionUrl(`/domains/${props.domain.id}/align-from`), { preserveScroll: true });
+    askCriticalPassword({
+        message: t('critical.align', { fqdn: props.domain.fqdn }),
+        form: alignForm,
+        send: (options) => alignForm.post(actionUrl(`/domains/${props.domain.id}/align-from`), options),
+        options: { preserveScroll: true },
+    });
 };
 
 const resyncMysqlForm = useForm({});
@@ -528,11 +543,15 @@ const resetDbUserPassword = (accountId) => {
 };
 
 const deleteDbUser = (accountId) => {
-    if (!window.confirm(t('domains.show.delete_db_user_confirm'))) {
-        return;
-    }
+    const form = useForm({});
 
-    useForm({}).delete(actionUrl(`/domains/${props.domain.id}/database-users/${accountId}`), { preserveScroll: true });
+    askCriticalPassword({
+        message: t('domains.show.delete_db_user_confirm'),
+        form,
+        send: (options) =>
+            form.delete(actionUrl(`/domains/${props.domain.id}/database-users/${accountId}`), options),
+        options: { preserveScroll: true },
+    });
 };
 
 const sftpUserForm = useForm({});
@@ -542,6 +561,7 @@ const storageWireForm = useForm({
 });
 
 const laravelForm = useForm({});
+const serviceForm = useForm({});
 
 const alignEnvForm = useForm({});
 
@@ -601,6 +621,10 @@ const privilegeLabel = (privilege) => (privilege === 'select' ? t('common.privil
 
 const installLaravel = () => {
     laravelForm.post(actionUrl(`/domains/${props.domain.id}/laravel`));
+};
+
+const createService = () => {
+    serviceForm.post(actionUrl(`/domains/${props.domain.id}/service`));
 };
 
 const alignBootEnv = () => {
@@ -667,15 +691,11 @@ const saveFqdn = () => {
 };
 
 const deleteDomain = () => {
-    if (
-        !window.confirm(
-            t('domains.show.delete_confirm', { fqdn: props.domain.fqdn }),
-        )
-    ) {
-        return;
-    }
-
-    deleteDomainForm.delete(`/domains/${props.domain.id}`);
+    askCriticalPassword({
+        message: t('domains.show.delete_confirm', { fqdn: props.domain.fqdn }),
+        form: deleteDomainForm,
+        send: (options) => deleteDomainForm.delete(`/domains/${props.domain.id}`, options),
+    });
 };
 
 const inputClass =
@@ -817,6 +837,18 @@ const updateMemberRole = (memberId, role) => {
                     >
                         {{ domain.stack_label || domain.stack || t('common.hosting_only') }}
                     </dd>
+                    <button
+                        v-if="canMutateHosting && !domain.dokploy_application && (domain.stack || 'none') === 'none'"
+                        type="button"
+                        class="mt-3 rounded-lg bg-zinc-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-zinc-800 disabled:opacity-50"
+                        :disabled="serviceForm.processing"
+                        @click="createService"
+                    >
+                        {{ t('site.create_service') }}
+                    </button>
+                    <p v-if="serviceForm.errors.attach_service" class="mt-2 text-sm text-red-600">
+                        {{ serviceForm.errors.attach_service }}
+                    </p>
                 </div>
                 <div class="rounded-xl border border-orange-100 bg-gradient-to-br from-orange-50/70 to-white p-4 shadow-sm">
                     <dt class="text-xs font-medium uppercase tracking-wide text-orange-700/70">{{ t('common.customer') }}</dt>
@@ -1624,10 +1656,12 @@ const updateMemberRole = (memberId, role) => {
                 :domain="domain"
                 :stack-presets="stackPresets"
                 :attach-processing="laravelForm.processing"
-                :attach-error="laravelForm.errors.attach_laravel || ''"
+                :attach-error="laravelForm.errors.attach_laravel || serviceForm.errors.attach_service || ''"
+                :service-processing="serviceForm.processing"
                 :can-open-dokploy="canOpenDokploy"
                 :can-mutate-hosting="canMutateHosting"
                 @attach="installLaravel"
+                @create-service="createService"
             />
 
             <section

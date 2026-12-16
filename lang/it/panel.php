@@ -7,6 +7,8 @@
 // rules:   Italian is the source wording and the default locale. Loaded as the panel group by HandleInertiaRequests.
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Italian panel strings.
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Full panel UI copy.
+// agent:   grok-4.7 | cursor | 2026-10-21 | s_generic_service | Generic stack and create-service copy.
+// agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Critical password and attach errors.
 
 return [
     'locales' => [
@@ -114,6 +116,7 @@ return [
             'stack_legend' => 'Stack applicativo',
             'stack_help' => 'Come su Plesk: scegli il tipo di sito. Solo Laravel riceve APP_KEY / session / artisan toolkit. Per Node/Python/Go, Nixpacks rileva il framework dal repo (Django, Gin, Next, …) su Dokploy, non qui.',
             'stack_none' => 'Nessuna Application. Solo dominio, storage e SFTP.',
+            'stack_generic' => 'Application su Dokploy, senza preset. Nixpacks o un Dockerfile nel repo indicano la tecnologia.',
             'stack_laravel' => 'Application + env Laravel (APP_KEY, DB_*), volume :volume, HTTPS.',
             'stack_other' => 'Application nello stesso environment dell’infra, volume e env di collegamento (senza chiavi Laravel).',
             'after_create' => 'Dopo «Aggiungi dominio» apri l’application su Dokploy: Provider → GitHub (o il Git provider collegato), repository, branch, poi Deploy. DokHosts ha già messo l’app sull’infra scelta (rete + volume + env). Segreti dell’app (API keys, mail) li aggiungi nell’editor env di Dokploy.',
@@ -495,6 +498,7 @@ return [
     ],
     'stacks' => [
         'none' => 'Solo hosting',
+        'generic' => 'Generico',
         'static' => 'HTML / CSS / JS',
         'php' => 'PHP',
         'laravel' => 'Laravel',
@@ -670,7 +674,23 @@ return [
         'role_updated' => 'Ruolo aggiornato per :email: :role.',
         'access_removed' => 'Accesso rimosso per :email.',
     ],
+    'critical' => [
+        'title' => 'Azione critica',
+        'label' => 'Password delle azioni critiche',
+        'help' => 'È la password impostata nell’ambiente del pannello, non quella del tuo accesso.',
+        'submit' => 'Conferma',
+        'required' => 'Scrivi la password delle azioni critiche.',
+        'wrong' => 'Password errata. Non è stato modificato niente.',
+        'too_many' => 'Troppi tentativi errati. Riprova tra :minutes minuti.',
+        'not_configured' => 'Azione bloccata: imposta PANEL_CRITICAL_PASSWORD nell’ambiente del pannello su Dokploy e fai un nuovo deploy.',
+        'update_stack' => 'Aggiornare lo stack :slug riavvia i servizi condivisi da tutti i siti di questa infrastruttura.',
+        'import' => 'L’import sovrascrive il database di :fqdn.',
+        'align' => 'L’allineamento sovrascrive il database di :fqdn con quello del dominio scelto.',
+    ],
     'validation' => [
+        'attach_in_progress' => 'Collegamento già in corso per questo dominio. Attendi un momento e ricarica la pagina.',
+        'attach_already_linked' => 'Questo dominio ha già un’Application su Dokploy.',
+        'attach_name_taken' => 'Su Dokploy esiste già un’Application chiamata «:fqdn». Non ne creo una seconda: controllala su Dokploy.',
         'infra_required' => 'Scegli un’infrastruttura creata da DokHosts.',
         'infra_panel_only' => 'Solo gli stack creati da DokHosts si possono assegnare.',
         'infra_panel_only_old' => 'Solo gli stack creati da DokHosts si possono assegnare. infra-old resta fuori.',
@@ -723,7 +743,10 @@ return [
     ],
     'site' => [
         'heading' => 'Sito · :stack',
-        'none' => 'Solo hosting: dominio, storage e SFTP sull’infra :infra. Nessuna Application Dokploy. Puoi applicare Laravel Toolkit dopo.',
+        'none' => 'Solo hosting: dominio, storage e SFTP sull’infra :infra. Nessuna Application Dokploy.',
+        'note_generic' => 'Nessun comando di build. Su Dokploy collega il repository: Nixpacks rileva la tecnologia, oppure scegli Dockerfile se il repo ne ha uno.',
+        'create_service' => 'Crea servizio su Dokploy',
+        'service_created' => 'Servizio creato su Dokploy. Collega il repository: Nixpacks o un Dockerfile indicano la tecnologia.',
         'app' => 'Application nello stesso environment Dokploy di :infra (volume :volume; database sulla rete :network se l’infra è isolata). Nixpacks costruisce il repo; Git provider e Deploy restano su Dokploy.',
         'db_on_infra' => 'DB sull’infra',
         'note_nixpacks' => 'Nixpacks rileva il framework dal repo (Django, Gin, Next, …). Lo scegli su Dokploy, non qui.',

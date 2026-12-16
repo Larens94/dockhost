@@ -6,9 +6,11 @@
   agent:   codedna-cli (no-llm) | unknown | 2026-09-21 | unknown | initial CodeDNA annotation pass
   agent:   composer-2.5-fast | cursor | 2026-09-24 | s_panel_smtp | Nav link SMTP for admins.
   agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Locale-aware nav and account language link.
+  agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
 -->
 
 <script setup>
+import CriticalActionDialog from '../Components/CriticalActionDialog.vue';
 import { usePanelTranslations } from '../composables/usePanelTranslations';
 import { Head, Link, usePage } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
@@ -380,5 +382,6 @@ const navItems = computed(() => {
                 <slot />
             </main>
         </div>
+        <CriticalActionDialog />
     </div>
 </template>

@@ -6,10 +6,12 @@
   rules:   Lists Dokploy services and domains that deletion removes. Submit stays disabled until the typed text matches deletion_confirmation.
   agent:   grok-4.7 | cursor | 2026-10-08 | s_delete_space | GitHub-style delete confirmation for a space.
   agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Modal copy uses panel translations.
+  agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
 -->
 
 <script setup>
 import { usePanelTranslations } from '../composables/usePanelTranslations';
+import CriticalPasswordField from './CriticalPasswordField.vue';
 import { computed } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 
@@ -26,6 +28,7 @@ const emit = defineEmits(['close']);
 
 const form = useForm({
     confirmation: '',
+    critical_password: '',
 });
 
 const targets = computed(() => props.space.deletion_targets ?? []);
@@ -117,6 +120,11 @@ const submit = () => {
                         {{ form.errors.confirmation }}
                     </p>
                 </div>
+                <CriticalPasswordField
+                    id="delete-space-password"
+                    v-model="form.critical_password"
+                    :error="form.errors.critical_password"
+                />
                 <div class="flex justify-end gap-2">
                     <button
                         type="button"
@@ -129,7 +137,7 @@ const submit = () => {
                     <button
                         type="submit"
                         class="rounded-lg bg-red-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-red-800 disabled:opacity-50"
-                        :disabled="form.processing || !confirmationMatches"
+                        :disabled="form.processing || !confirmationMatches || !form.critical_password"
                     >
                         {{ t('spaces.modal.submit') }}
                     </button>

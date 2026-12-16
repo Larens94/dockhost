@@ -24,6 +24,8 @@
 //          grok-4.7 | cursor | 2026-10-08 | s_20261008_no_scripts | Install skips composer scripts so artisan does not resolve DB_HOST during image build
 //          grok-4.7 | cursor | 2026-10-08 | s_20261008_deploy_install | Deploy refreshes composer NIXPACKS_INSTALL_CMD from the preset before the build
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_pass_sync | Push DB_* + deploy after panel password reset
+//          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Generic stack has no Nixpacks install or start command
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | assertNameIsFree, PORT for generic services
 // message: Site GRANT stays one-database via MysqlProvisioner; admin infra user may keep *.*.
 
 namespace App\Services\Dokploy;
@@ -46,6 +48,33 @@ class DokployApplicationAttacher
     public function __construct(
         private DokployClient $dokploy,
     ) {}
+
+    /**
+     * Refuse when Dokploy already has an application with this domain name.
+     *
+     * Rules:   A Dokploy error here must stop the attach: without the list a duplicate cannot be excluded.
+     */
+    public function assertNameIsFree(string $fqdn): void
+    {
+        try {
+            $projects = $this->dokploy->allProjects();
+        } catch (Throwable $exception) {
+            throw ValidationException::withMessages([
+                'stack' => $this->dokploy->errorMessage($exception),
+            ]);
+        }
+
+        $names = collect($projects)
+            ->flatMap(fn (mixed $project): array => (array) data_get($project, 'environments', []))
+            ->flatMap(fn (mixed $environment): array => (array) data_get($environment, 'applications', []))
+            ->map(fn (mixed $application): string => strtolower((string) data_get($application, 'name', '')));
+
+        if ($names->contains(strtolower($fqdn))) {
+            throw ValidationException::withMessages([
+                'stack' => __('panel.validation.attach_name_taken', ['fqdn' => $fqdn]),
+            ]);
+        }
+    }
 
     /**
      * Create the application in the infrastructure's Dokploy project/environment.
@@ -341,7 +370,7 @@ class DokployApplicationAttacher
                 'NIXPACKS_BUILD_CMD' => 'go build -o /app/server .',
                 'NIXPACKS_START_CMD' => '/app/server',
             ],
-            DomainStack::Laravel, DomainStack::None => [],
+            DomainStack::Generic, DomainStack::Laravel, DomainStack::None => [],
         };
     }
 
@@ -573,6 +602,11 @@ class DokployApplicationAttacher
         }
 
         $lines = [...$lines, ...$this->phpSettingsEnvLines($domain)];
+
+        if ($stack === DomainStack::Generic) {
+            // Rules: the HTTPS domain points at this port; without PORT most runtimes listen elsewhere (502).
+            $lines[] = 'PORT='.(int) config('dokploy.app_port', 80);
+        }
 
         $installCommand = $this->nixpacksInstallCommand($stack);
 

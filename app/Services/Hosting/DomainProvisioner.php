@@ -2,7 +2,7 @@
 
 // DomainProvisioner.php — DomainProvisioner module.
 //
-// exports: DomainProvisioner | DomainProvisioner::provision(Subscription $subscription, array $attributes): Domain | DomainProvisioner::provisionDatabase(Domain $domain, DatabaseEngine $engine, ?string $infraSlug = null): DatabaseAccount | DomainProvisioner::attachLaravel(Domain $domain, array $attributes = []): DokployApplication | DomainProvisioner::attachApplication(Domain $domain, array $attributes = []): DokployApplication | DomainProvisioner::decommission(Domain $domain): void
+// exports: DomainProvisioner | DomainProvisioner::provision(Subscription $subscription, array $attributes): Domain | DomainProvisioner::provisionDatabase(Domain $domain, DatabaseEngine $engine, ?string $infraSlug = null): DatabaseAccount | DomainProvisioner::attachLaravel(Domain $domain, array $attributes = []): DokployApplication | DomainProvisioner::attachGeneric(Domain $domain): DokployApplication | DomainProvisioner::attachApplication(Domain $domain, array $attributes = []): DokployApplication | DomainProvisioner::decommission(Domain $domain): void
 // used_by: app/Http/Controllers/DomainController.php
 //         app/Http/Controllers/SubscriptionController.php
 // rules:   Orchestrates Domain + DB + storage + DokployApplication attach — not raw Compose edits.
@@ -14,6 +14,8 @@
 //          composer | cursor | 2026-09-21 | s_20260921_shared_net | GRANT + shared-network attach rules
 //          grok-4.7 | cursor | 2026-09-22 | s_20260922_db_pass | Site DB passwords are alphanumeric so env injection keeps them intact
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_delete_space | Space destroy decommissions each domain.
+//          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Hosting-only domains can create a generic Dokploy app
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Attach restores the stack on failure and refuses duplicate applications
 
 namespace App\Services\Hosting;
 
@@ -32,6 +34,7 @@ use App\Services\Dokploy\DokployClient;
 use App\Services\Infra\MysqlProvisioner;
 use App\Services\Infra\PostgresProvisioner;
 use App\Services\Infra\SftpDaemonSync;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -121,12 +124,70 @@ class DomainProvisioner
      */
     public function attachLaravel(Domain $domain, array $attributes = []): DokployApplication
     {
-        $domain->forceFill(['stack' => DomainStack::Laravel])->save();
+        return $this->attachWithStack($domain, DomainStack::Laravel, $attributes);
+    }
 
-        return $this->attachApplication(
-            $domain->fresh(['infrastructure', 'databaseAccounts', 'storageShares', 'customer']),
-            $attributes,
-        );
+    /**
+     * Create the Dokploy application for a hosting-only domain without a Nixpacks preset.
+     * Nixpacks or a Dockerfile in the repository decides the runtime on Dokploy.
+     */
+    public function attachGeneric(Domain $domain): DokployApplication
+    {
+        return $this->attachWithStack($domain, DomainStack::Generic);
+    }
+
+    /**
+     * Give an existing domain its Dokploy application without recreating the domain.
+     *
+     * Rules:   The stack goes back to the previous value when Dokploy refuses, otherwise the panel
+     *          hides the create button and the domain stays without an application.
+     *          One attach at a time per domain, and NEVER create a second application with the same name.
+     *
+     * @param  array<string, mixed>  $attributes
+     */
+    private function attachWithStack(Domain $domain, DomainStack $stack, array $attributes = []): DokployApplication
+    {
+        $lock = Cache::lock('domain-attach:'.$domain->id, 120);
+
+        if (! $lock->get()) {
+            throw ValidationException::withMessages([
+                'stack' => __('panel.validation.attach_in_progress'),
+            ]);
+        }
+
+        try {
+            if ($domain->dokployApplication()->exists()) {
+                throw ValidationException::withMessages([
+                    'stack' => __('panel.validation.attach_already_linked'),
+                ]);
+            }
+
+            $this->dokployApplicationAttacher->assertNameIsFree($domain->fqdn);
+
+            $previous = $domain->stack ?? DomainStack::None;
+            $domain->forceFill(['stack' => $stack])->save();
+
+            try {
+                return $this->attachApplication(
+                    $domain->fresh(['infrastructure', 'databaseAccounts', 'storageShares', 'customer']),
+                    $attributes,
+                );
+            } catch (Throwable $exception) {
+                if (! $domain->dokployApplication()->exists()) {
+                    $domain->forceFill(['stack' => $previous])->save();
+                }
+
+                if ($exception instanceof ValidationException) {
+                    throw $exception;
+                }
+
+                throw ValidationException::withMessages([
+                    'stack' => $this->dokploy->errorMessage($exception),
+                ]);
+            }
+        } finally {
+            $lock->release();
+        }
     }
 
     /**

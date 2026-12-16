@@ -7,10 +7,12 @@
 // rules:   dokployIsolatedNetworkFakes is ONLY for InfraDataNetworksTest — create/update infra tests must not need network.create.
 //          Panel helpers use hostname DB hosts (${slug}-mariadb), matching shared dokploy-network model.
 // agent:   composer | cursor | 2026-09-21 | s_20260921_shared_net | Clarify unused isolated network fakes
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Critical password off by default in tests
 // message:
 
 namespace Tests;
 
+use App\Http\Middleware\RequireCriticalPassword;
 use App\Models\Infrastructure;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -26,6 +28,9 @@ abstract class TestCase extends BaseTestCase
         parent::setUp();
 
         $this->withoutVite();
+
+        // Rules: feature tests check their own rules; CriticalPasswordTest turns the middleware back on and covers every guarded route.
+        $this->withoutMiddleware(RequireCriticalPassword::class);
 
         $root = sys_get_temp_dir().'/silicore-host-tests/'.spl_object_id($this);
         config([
@@ -133,6 +138,7 @@ abstract class TestCase extends BaseTestCase
     protected function fakeLaravelDokployAttach(string $applicationId = 'app-1', string $domainId = 'dom-1'): void
     {
         Http::fake([
+            'https://dokploy.test/api/project.all' => Http::response([]),
             'https://dokploy.test/api/application.create' => Http::response(['applicationId' => $applicationId]),
             'https://dokploy.test/api/application.one*' => Http::response([
                 'applicationId' => $applicationId,
