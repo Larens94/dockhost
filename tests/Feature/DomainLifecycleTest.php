@@ -50,7 +50,7 @@ class DomainLifecycleTest extends TestCase
                 ['Name' => '/infra1-sftp-1', 'Id' => 'sftpcontainerid', 'State' => 'running'],
             ]),
             'https://dokploy.test/api/docker.restartContainer' => Http::response(['ok' => true]),
-            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true]),
+            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true, 'keeps_site_files' => true]),
         ]);
 
         $user = User::factory()->create();

@@ -17,6 +17,7 @@
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_pass_sync | Reset returns plaintext for Dokploy sync flash
 //          composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Cast reveal ids to int for Vue filters
 //          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Reset keeps alias tenant DB grants
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Check the SFTP sidecar before creating or deleting a user
 
 namespace App\Services\Hosting;
 
@@ -180,6 +181,10 @@ class AccessAccountManager
         $infrastructure = $user->infrastructure
             ?? Infrastructure::query()->find($user->infrastructure_id);
 
+        if ($infrastructure instanceof Infrastructure) {
+            $this->sftpDaemonSync->assertKeepsSiteFiles($infrastructure, 'sftp_user');
+        }
+
         $user->delete();
 
         if ($infrastructure instanceof Infrastructure) {
@@ -287,6 +292,8 @@ class AccessAccountManager
 
     private function createSftpUser(Infrastructure $infrastructure, ?Domain $domain): SftpUser
     {
+        $this->sftpDaemonSync->assertKeepsSiteFiles($infrastructure);
+
         $username = $this->nextSftpUsername($infrastructure, $domain);
         $password = self::generatedPassword();
 

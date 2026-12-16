@@ -42,6 +42,7 @@ class DomainProvisionTest extends TestCase
             ]),
             'https://dokploy.test/api/docker.restartContainer' => Http::response(['ok' => true]),
             'https://dokploy.test/*' => Http::response(['ok' => true]),
+            'http://infra1-sftp-sync:8787/version' => Http::response(['ok' => true, 'keeps_site_files' => true]),
             'http://infra1-sftp-sync:8787/sync' => Http::response(['ok' => true]),
         ]);
 
@@ -256,7 +257,7 @@ class DomainProvisionTest extends TestCase
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.saveGitProvider');
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.deploy');
 
-        Http::assertSentCount(9);
+        Http::assertSentCount(11);
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/application.saveEnvironment'
             && str_contains((string) $request['env'], '_dokhosts_storage'));
 
@@ -550,7 +551,7 @@ class DomainProvisionTest extends TestCase
                 ['Name' => '/infra1-sftp-1', 'Id' => 'sftpcontainerid', 'State' => 'running'],
             ]),
             'https://dokploy.test/api/docker.restartContainer' => Http::response(['ok' => true]),
-            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true]),
+            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true, 'keeps_site_files' => true]),
         ]);
 
         $this->panelInfrastructure([

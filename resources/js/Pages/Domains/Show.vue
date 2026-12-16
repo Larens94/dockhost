@@ -1622,6 +1622,9 @@ const updateMemberRole = (memberId, role) => {
                 </template>
                 <p v-if="!domain.sftp_users?.length" class="mt-4 text-sm text-zinc-500">{{ t('domains.show.no_sftp') }}</p>
                 <form v-if="canMutateHosting" class="mt-5" @submit.prevent="createSftpUser">
+                    <p v-if="page.props.errors?.sftp_user" class="mb-2 text-sm text-red-600">
+                        {{ page.props.errors.sftp_user }}
+                    </p>
                     <p v-if="sftpUserForm.errors.username" class="mb-2 text-sm text-red-600">
                         {{ sftpUserForm.errors.username }}
                     </p>

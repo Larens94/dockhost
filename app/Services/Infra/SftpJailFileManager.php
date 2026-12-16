@@ -7,6 +7,7 @@
 // rules:   Panel MUST NOT mount infra data volumes; all I/O via Bearer sftp_sync_token to {slug}-sftp-sync.
 //          Never log token or file bytes. relativePath must not contain '..'.
 // agent:   composer-2.5-fast | cursor | 2026-11-05 | s_sftp_files | Plesk-like browser via sidecar
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | mkdir and upload need a sidecar that leaves existing files alone
 
 namespace App\Services\Infra;
 
@@ -20,6 +21,8 @@ use Throwable;
 class SftpJailFileManager
 {
     public const MAX_UPLOAD_BYTES = 64 * 1024 * 1024;
+
+    public function __construct(private SftpDaemonSync $daemon) {}
 
     public function list(SftpUser $user, string $relativePath = ''): array
     {
@@ -36,6 +39,8 @@ class SftpJailFileManager
 
     public function mkdir(SftpUser $user, string $relativePath): void
     {
+        $this->daemon->assertKeepsSiteFiles($this->requireInfrastructure($user), 'path');
+
         $this->post($user, '/files/mkdir', [
             'jail' => $user->username,
             'path' => $this->normalizeRelativePath($relativePath),
@@ -106,6 +111,8 @@ class SftpJailFileManager
                 'file' => __('panel.domains.show.sftp_files_sidecar_missing'),
             ]);
         }
+
+        $this->daemon->assertKeepsSiteFiles($infrastructure, 'file');
 
         $filename = $this->sanitizeFilename($filename);
         $relativeDir = $this->normalizeRelativePath($relativeDir);

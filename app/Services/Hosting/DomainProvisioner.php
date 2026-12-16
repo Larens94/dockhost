@@ -16,6 +16,7 @@
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_delete_space | Space destroy decommissions each domain.
 //          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Hosting-only domains can create a generic Dokploy app
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Attach restores the stack on failure and refuses duplicate applications
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Check the SFTP sidecar before creating or deleting anything
 
 namespace App\Services\Hosting;
 
@@ -77,6 +78,8 @@ class DomainProvisioner
                 'infra_slug' => 'Questa infrastruttura non ha SFTP. Usa uno stack creato da DokHosts.',
             ]);
         }
+
+        $this->sftpDaemonSync->assertKeepsSiteFiles($infrastructure, 'infra_slug');
 
         return DB::transaction(function () use ($subscription, $attributes, $fqdn, $infrastructure, $createDatabase, $stack): Domain {
             $domain = Domain::query()->create([
@@ -225,6 +228,10 @@ class DomainProvisioner
         $infrastructure = $domain->infrastructure
             ?? Infrastructure::query()->find($domain->infrastructure_id);
         $applicationId = $domain->dokployApplication?->dokploy_application_id;
+
+        if ($infrastructure instanceof Infrastructure) {
+            $this->sftpDaemonSync->assertKeepsSiteFiles($infrastructure, 'domain');
+        }
 
         if (is_string($applicationId) && $applicationId !== '') {
             try {

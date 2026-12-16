@@ -27,7 +27,7 @@ class DomainStorageWiringTest extends TestCase
             ]),
             'https://dokploy.test/api/application.saveEnvironment' => Http::response(['ok' => true]),
             'https://dokploy.test/api/application.deploy' => Http::response(['ok' => true]),
-            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true]),
+            'http://*-sftp-sync:8787/*' => Http::response(['ok' => true, 'keeps_site_files' => true]),
             'https://dokploy.test/api/docker.getContainersByAppNameMatch*' => Http::response([
                 ['Name' => '/infra1-sftp-sync-1', 'Id' => 'sftpsyncid', 'State' => 'running'],
                 ['Name' => '/infra1-sftp-1', 'Id' => 'sftpcontainerid', 'State' => 'running'],

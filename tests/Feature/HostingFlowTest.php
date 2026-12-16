@@ -143,7 +143,7 @@ class HostingFlowTest extends TestCase
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.deploy');
         Http::assertSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/mounts.create'
             && $request['volumeName'] === 'infra1_data');
-        Http::assertSentCount(9);
+        Http::assertSentCount(11);
     }
 
     public function test_laravel_attach_fails_without_infrastructure_environment_id(): void

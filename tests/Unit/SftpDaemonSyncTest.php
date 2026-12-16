@@ -24,6 +24,7 @@ class SftpDaemonSyncTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake([
+            'http://sftp-sync-a-sftp-sync:8787/version' => Http::response(['ok' => true, 'keeps_site_files' => true]),
             'http://sftp-sync-a-sftp-sync:8787/sync' => Http::response(['ok' => true]),
             'https://dokploy.test/api/docker.getContainersByAppNameMatch*' => Http::response([
                 ['Name' => '/sftp-sync-a-sftp-1', 'Id' => 'sftpcontainerid', 'State' => 'running'],
@@ -100,6 +101,7 @@ class SftpDaemonSyncTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake([
+            'http://infra1-sftp-sync:8787/version' => Http::response(['ok' => true, 'keeps_site_files' => true]),
             'http://infra1-sftp-sync:8787/sync' => Http::response(['ok' => true]),
             'https://dokploy.test/api/docker.getContainersByAppNameMatch*' => Http::response([]),
             'https://dokploy.test/api/docker.getContainers*' => Http::response([

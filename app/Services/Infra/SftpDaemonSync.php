@@ -2,16 +2,18 @@
 
 // SftpDaemonSync.php — SftpDaemonSync module.
 //
-// exports: SftpDaemonSync | SftpDaemonSync::syncToContainer(SftpUser $user): void | SftpDaemonSync::writeUsersFile(?Infrastructure $infrastructure, ?SftpUser $fallbackUser = null): void
+// exports: SftpDaemonSync | SftpDaemonSync::assertKeepsSiteFiles(Infrastructure $infrastructure, string $field = 'username'): void | SftpDaemonSync::syncToContainer(SftpUser $user): void | SftpDaemonSync::writeUsersFile(?Infrastructure $infrastructure, ?SftpUser $fallbackUser = null): void
 // used_by: app/Services/Hosting/AccessAccountManager.php
 //         app/Services/Hosting/DomainProvisioner.php
 //         tests/Unit/SftpDaemonSyncTest.php
 // rules:   POST to {slug}-sftp-sync:8787 only — panel MUST NOT mount infra {slug}_data volumes.
 //          Never log Bearer sftp_sync_token or user passwords.
+//          NEVER sync through a sidecar without GET /version: it changes the owner of existing files on every site (outage of 2026-12-16).
 //          Jail path is /data/{username} (atmoz ChrootDirectory /home/%u); unique uid per user; relocate legacy customer/fqdn homes.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 //          composer | cursor | 2026-09-21 | s_20260921_codedna | sidecar + secrets rules
 //          composer-2.5-fast | cursor | 2026-10-11 | s_sftp_jail | Per-user uid + directory relocate into /data/{username}
+//          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | assertKeepsSiteFiles: refuse sidecars that re-own the files of every site
 
 namespace App\Services\Infra;
 
@@ -28,6 +30,33 @@ use Throwable;
 class SftpDaemonSync
 {
     public function __construct(private DokployClient $dokploy) {}
+
+    /**
+     * Refuse to work with a sidecar that changes the owner of files already on the volume.
+     *
+     * Rules:   Call it before any write (panel rows, Dokploy, MariaDB), so a refusal leaves nothing half done.
+     *          No token means no sidecar at all: writeUsersFile reports that case.
+     */
+    public function assertKeepsSiteFiles(Infrastructure $infrastructure, string $field = 'username'): void
+    {
+        if (! filled($infrastructure->sftp_sync_token)) {
+            return;
+        }
+
+        try {
+            $response = Http::timeout(10)->acceptJson()->get($infrastructure->sftpSyncApiBaseUrl().'/version');
+        } catch (Throwable) {
+            throw ValidationException::withMessages([
+                $field => __('panel.validation.sftp_unreachable', ['slug' => $infrastructure->slug]),
+            ]);
+        }
+
+        if ($response->json('keeps_site_files') !== true) {
+            throw ValidationException::withMessages([
+                $field => __('panel.validation.sftp_outdated', ['slug' => $infrastructure->slug]),
+            ]);
+        }
+    }
 
     /**
      * Push users.conf and storage directories to the infra sidecar (not the panel filesystem).
@@ -60,6 +89,8 @@ class SftpDaemonSync
                 'username' => 'Questa infrastruttura non ha ancora il sidecar SFTP. Usa «Aggiorna stack» e riprova.',
             ]);
         }
+
+        $this->assertKeepsSiteFiles($infrastructure);
 
         $query = SftpUser::query()->orderBy('id')->where('infrastructure_id', $infrastructure->id);
 

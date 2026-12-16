@@ -1,9 +1,20 @@
-"""sftp-sync sidecar: user sync + jail-scoped file API (panel only, Bearer token)."""
+"""server.py — sftp-sync sidecar: user sync + jail-scoped file API (panel only, Bearer token).
+
+exports: Handler | make_owned_dirs(target, root, uid) | claim_tree(path, uid) | ensure_storage_tree(jail, uid, adopt)
+used_by: app/Services/Infra/ComposeTemplate.php (embedded in the stack YAML)
+rules:   A sync rewrites the user list of EVERY site on the infrastructure: it must never change owner or mode of
+         files that already exist. Some sites keep the whole Laravel storage here (logs, views, cache) and stop with
+         a 500 when they lose write access.
+         Never write a dollar sign in this file: Compose would interpolate it.
+         Running containers get changes only after «Aggiorna stack».
+agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Existing files left alone, GET /version for the panel
+"""
 
 import json
 import os
 import http.server
 import shutil
+import stat
 import urllib.parse
 
 TOKEN = os.environ.get("SFTP_SYNC_TOKEN", "")
@@ -60,26 +71,55 @@ def resolve_in_jail(username: str, rel_path: str, must_exist: bool = True) -> st
     return target
 
 
-def chown_tree(path: str, uid: int, gid: int | None = None) -> None:
-    gid = gid if gid is not None else uid
-    if not os.path.exists(path):
+def own_new(path: str, uid: int) -> None:
+    os.chown(path, uid, uid)
+    os.chmod(path, 0o775)
+
+
+def make_owned_dirs(target: str, root: str, uid: int) -> None:
+    """Create the missing directories between root and target.
+
+    Rules: only the directories created here change owner; the existing ones belong to a running site.
+    """
+    current = root
+    for part in os.path.relpath(target, root).split(os.sep):
+        if part in ("", "."):
+            continue
+        current = os.path.join(current, part)
+        if not os.path.isdir(current):
+            os.mkdir(current)
+            own_new(current, uid)
+
+
+def claim_tree(path: str, uid: int) -> None:
+    """Give existing files to a new SFTP user without taking them away from the site.
+
+    Rules: keep the group and give it the rights the owner had, so the process that wrote the files still can.
+           Never follow symlinks: they may point outside the jail.
+    """
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode):
         return
-    os.chown(path, uid, gid)
-    if os.path.isdir(path):
+    mode = stat.S_IMODE(info.st_mode)
+    shared = mode | ((mode & 0o700) >> 3)
+    if info.st_uid != uid:
+        os.chown(path, uid, -1)
+    if shared != mode:
+        os.chmod(path, shared)
+    if stat.S_ISDIR(info.st_mode):
         for entry in os.listdir(path):
-            chown_tree(os.path.join(path, entry), uid, gid)
+            try:
+                claim_tree(os.path.join(path, entry), uid)
+            except FileNotFoundError:
+                continue
 
 
-def ensure_storage_tree(jail: str, uid: int) -> None:
-    pub = os.path.join(jail, "storage", "app", "public")
-    for segment in (
-        os.path.join(jail, "storage"),
-        os.path.join(jail, "storage", "app"),
-        pub,
-    ):
-        os.makedirs(segment, mode=0o775, exist_ok=True)
-    chown_tree(os.path.join(jail, "storage"), uid, uid)
-    os.chmod(os.path.join(jail, "storage"), 0o775)
+def ensure_storage_tree(jail: str, uid: int, adopt: bool) -> None:
+    storage = os.path.join(jail, "storage")
+    existed = os.path.isdir(storage)
+    make_owned_dirs(os.path.join(storage, "app", "public"), jail, uid)
+    if adopt and existed:
+        claim_tree(storage, uid)
 
 
 def ensure_jail(name: str, desired: str | None) -> str:
@@ -127,6 +167,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"ok")
+            return
+        if parsed.path == "/version":
+            # Rules: the panel refuses to sync when this route is missing (older sidecars re-own every file).
+            self._json(200, {"ok": True, "keeps_site_files": True})
             return
         if parsed.path == "/files/download":
             if not self._authorized():
@@ -187,6 +231,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         body = self._read_json()
         os.makedirs("/etc/sftp", exist_ok=True)
         lines: list[str] = []
+        known_uids = read_user_uids()
         user_uids: dict[str, int] = {}
         for user in body.get("users") or []:
             name = str(user.get("username", ""))
@@ -199,25 +244,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 uid = 1001
             if name and password and ":" not in name and ":" not in password:
                 jail = ensure_jail(name, user.get("directory") or ("/data/" + name))
-                ensure_storage_tree(jail, uid)
+                ensure_storage_tree(jail, uid, adopt=known_uids.get(name) != uid)
                 lines.append("%s:%s:%d:%d" % (name, password, uid, uid))
                 user_uids[name] = uid
         with open(USERS_CONF, "w", encoding="utf-8") as handle:
             handle.write(("\n".join(lines) + "\n") if lines else "")
         for directory in body.get("directories") or []:
             path = os.path.realpath(str(directory))
-            if under_data(path):
+            if not under_data(path) or os.path.isdir(path):
+                continue
+            for username, uid in user_uids.items():
+                jail = jail_root(username)
+                if path.startswith(jail + os.sep):
+                    make_owned_dirs(path, jail, uid)
+                    break
+            else:
                 os.makedirs(path, mode=0o755, exist_ok=True)
-                for username, uid in user_uids.items():
-                    jail = jail_root(username)
-                    if path == jail or path.startswith(jail + os.sep):
-                        if path == jail:
-                            os.chown(path, 0, 0)
-                            os.chmod(path, 0o755)
-                        else:
-                            os.chown(path, uid, uid)
-                            os.chmod(path, 0o775)
-                        break
         self._json(200, {"ok": True})
 
     def _handle_list(self) -> None:
@@ -257,8 +299,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 raise ValueError("path escape")
             uids = read_user_uids()
             uid = uids.get(jail, 1001)
-            os.makedirs(target, mode=0o775, exist_ok=True)
-            chown_tree(target, uid, uid)
+            make_owned_dirs(target, root, uid)
         except ValueError as exc:
             self._json(400, {"error": str(exc)})
             return
@@ -309,10 +350,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             directory = os.path.realpath(os.path.join(root, rel_norm)) if rel_norm else root
             if not directory.startswith(root + os.sep) and directory != root:
                 raise ValueError("path escape")
-            os.makedirs(directory, mode=0o775, exist_ok=True)
             uids = read_user_uids()
             uid = uids.get(jail, 1001)
-            chown_tree(directory, uid, uid)
+            make_owned_dirs(directory, root, uid)
             target = os.path.join(directory, filename)
             if os.path.exists(target):
                 raise ValueError("file exists")

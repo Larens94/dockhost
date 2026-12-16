@@ -688,6 +688,8 @@ return [
         'align' => 'This overwrites the database of :fqdn with the one of the chosen domain.',
     ],
     'validation' => [
+        'sftp_outdated' => 'Stopped to keep the other sites running: the SFTP service of :slug is an old version. Open Infrastructures → :slug → Services, press “Update stack” and try again.',
+        'sftp_unreachable' => 'The SFTP service of :slug does not answer. Nothing was changed: try again shortly.',
         'attach_in_progress' => 'This domain is already being connected. Wait a moment and reload the page.',
         'attach_already_linked' => 'This domain already has a Dokploy application.',
         'attach_name_taken' => 'Dokploy already has an application named “:fqdn”. A second one was not created: check it on Dokploy.',

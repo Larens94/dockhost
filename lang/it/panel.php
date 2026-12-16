@@ -688,6 +688,8 @@ return [
         'align' => 'L’allineamento sovrascrive il database di :fqdn con quello del dominio scelto.',
     ],
     'validation' => [
+        'sftp_outdated' => 'Operazione fermata per non bloccare gli altri siti: il servizio SFTP di :slug è una versione vecchia. Apri Infrastrutture → :slug → Servizi, premi «Aggiorna stack» e riprova.',
+        'sftp_unreachable' => 'Il servizio SFTP di :slug non risponde. Non è stato modificato niente: riprova tra poco.',
         'attach_in_progress' => 'Collegamento già in corso per questo dominio. Attendi un momento e ricarica la pagina.',
         'attach_already_linked' => 'Questo dominio ha già un’Application su Dokploy.',
         'attach_name_taken' => 'Su Dokploy esiste già un’Application chiamata «:fqdn». Non ne creo una seconda: controllala su Dokploy.',
