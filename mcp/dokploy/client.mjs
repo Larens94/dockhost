@@ -4,8 +4,10 @@
 // used_by: mcp/dokploy/server.mjs
 //         mcp/dokploy/smoke.mjs
 // rules:   MCP MUST redact secrets in env summaries and logs — never return raw PASSWORD/APP_KEY/MYSQL_* values
+// rules:   an env summary returns NO value at all, for any key — only the name, whether it is set and its length; a list of secret names always misses one (COMMUNITY_CHIAVE_SEGRETI was shown in clear on 2026-12-17)
 // rules:   compose.update / full compose YAML not exposed via MCP — use panel or repo infra files
 // agent:   composer-2.5-fast | cursor | 2026-09-23 | s_mcp_v13 | deploy status rollup, compose env summary, application containers + restart
+// agent:   claude-opus-5-5 | anthropic | 2026-12-17 | s_20261217_unica | Env summaries carry names and lengths only, never a value
 
 import { readFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -132,9 +134,6 @@ function redact(text) {
         .replace(/(password[=:]\s*)\S+/gi, '$1***');
 }
 
-const SENSITIVE_ENV_KEY =
-    /^(APP_KEY|.*_(PASSWORD|SECRET|TOKEN|PRIVATE_KEY|API_KEY|CREDENTIAL|SIGNING_KEY)|MYSQL_.+|POSTGRES_.+|REDIS_PASSWORD|AWS_SECRET|MAIL_PASSWORD)$/i;
-
 function parseEnvLines(envText) {
     const map = new Map();
 
@@ -164,24 +163,15 @@ function serializeEnvLines(map) {
     return [...map.entries()].map(([key, value]) => `${key}=${value}`).join('\n');
 }
 
-function envKeyIsSensitive(key) {
-    return SENSITIVE_ENV_KEY.test(String(key));
-}
-
+/**
+ * The variables of an env text as the MCP returns them: name, set or empty, length.
+ * Rules: no value leaves, whatever the name — the agent reads names only and asks the user for the rest.
+ */
 export function summarizeEnvForMcp(envText) {
     const variables = [];
 
     for (const [key, value] of parseEnvLines(envText)) {
-        if (envKeyIsSensitive(key)) {
-            variables.push({
-                key,
-                redacted: true,
-                length: value.length,
-                alphanumeric: /^[a-zA-Z0-9]+$/.test(value),
-            });
-        } else {
-            variables.push({ key, value });
-        }
+        variables.push({ key, set: value.trim() !== '', length: value.length });
     }
 
     variables.sort((a, b) => a.key.localeCompare(b.key));

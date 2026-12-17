@@ -166,7 +166,7 @@ tool(
 
 tool(
     'get_application',
-    'Dettaglio applicazione (domini, status, env con password/chiavi mascherate).',
+    'Dettaglio applicazione (domini, status, env: solo nomi, se impostata e lunghezza, mai i valori).',
     appRef,
     (api, args) => getApplicationSummary(api, args),
 );
@@ -224,7 +224,7 @@ tool(
 
 tool(
     'patch_application_env',
-    'Aggiorna variabili env su Dokploy (merge sulle chiavi indicate) e opzionalmente redeploy. Valori sensibili non sono restituiti in chiaro.',
+    'Aggiorna variabili env su Dokploy (merge sulle chiavi indicate) e opzionalmente redeploy. Restituisce solo i nomi delle variabili, mai i valori.',
     {
         ...appRef,
         updates: z
