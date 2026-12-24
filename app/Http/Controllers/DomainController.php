@@ -7,6 +7,7 @@
 // rules:   Domain wizard: customer space → domain → optional DB/SFTP → optional Laravel attach.
 //          Flash revealed_credential once only; never re-read plaintext secrets from DB for display.
 //          Attach Laravel uses infrastructure.dokploy_environment_id — not a pasted env ID from UI.
+//          Every action that changes a domain needs a FormRequest with AuthorizesDomainHosting (DomainReadonlyRoleTest checks all routes).
 //          DB password reset: one per account every DB_RESET_COOLDOWN_SECONDS (each reset redeploys the site).
 // agent:   composer-2.5-fast | cursor | 2026-10-11 | s_domain_tabs_ia | App env/PHP redirects land on laravel/sito tab
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_import | Import SQL dump into domain database
@@ -14,6 +15,7 @@
 //          composer-2.5-fast | cursor | 2026-10-12 | s_reveal_flash | Always flash new DB password even if Dokploy sync fails
 //          claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Cooldown between DB password resets
 //          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Hosting-only domains can create a generic Dokploy service
+//          claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_roles | Role check on backups and align
 
 namespace App\Http\Controllers;
 
@@ -21,6 +23,7 @@ use App\Enums\DatabaseEngine;
 use App\Enums\DatabasePrivilege;
 use App\Enums\DomainMemberRole;
 use App\Enums\DomainStack;
+use App\Http\Requests\AlignDomainDatabaseRequest;
 use App\Http\Requests\AlignLaravelBootEnvRequest;
 use App\Http\Requests\ApplyDomainStackPresetRequest;
 use App\Http\Requests\AttachGenericServiceRequest;
@@ -29,6 +32,7 @@ use App\Http\Requests\DeployDomainSiteRequest;
 use App\Http\Requests\DestroyDomainAliasRequest;
 use App\Http\Requests\DestroyDomainRequest;
 use App\Http\Requests\ImportDomainDatabaseDumpRequest;
+use App\Http\Requests\MutateDomainBackupRequest;
 use App\Http\Requests\MutateDomainDatabaseAccountRequest;
 use App\Http\Requests\MutateDomainSftpUserRequest;
 use App\Http\Requests\RestoreDokployBackupFileRequest;
@@ -38,6 +42,7 @@ use App\Http\Requests\StoreDomainDatabaseRequest;
 use App\Http\Requests\StoreDomainDatabaseUserRequest;
 use App\Http\Requests\StoreDomainRequest;
 use App\Http\Requests\StoreDomainSftpUserRequest;
+use App\Http\Requests\UpdateDomainBackupSettingsRequest;
 use App\Http\Requests\UpdateDomainPhpSettingsRequest;
 use App\Http\Requests\UpdateDomainRequest;
 use App\Http\Requests\UpdateDomainRuntimeEnvRequest;
@@ -465,6 +470,7 @@ class DomainController extends Controller
     }
 
     public function storeDatabaseBackup(
+        MutateDomainBackupRequest $request,
         Domain $domain,
         DomainBackupManager $backups,
     ): RedirectResponse {
@@ -481,16 +487,11 @@ class DomainController extends Controller
     }
 
     public function updateBackupSettings(
-        Request $request,
+        UpdateDomainBackupSettingsRequest $request,
         Domain $domain,
         DokployDomainBackupService $dokployBackups,
     ): RedirectResponse {
-        $validated = $request->validate([
-            'backup_enabled' => ['sometimes', 'boolean'],
-            'backup_schedule' => ['required', 'string', 'max:32'],
-            'backup_schedule_custom' => ['nullable', 'string', 'max:32'],
-            'backup_retain_days' => ['required', 'integer', 'min:1', 'max:365'],
-        ]);
+        $validated = $request->validated();
 
         $schedule = $validated['backup_schedule'] === '__custom__'
             ? trim((string) ($validated['backup_schedule_custom'] ?? ''))
@@ -540,6 +541,7 @@ class DomainController extends Controller
     }
 
     public function restoreDatabaseBackup(
+        MutateDomainBackupRequest $request,
         Domain $domain,
         DomainBackup $backup,
         DomainBackupManager $backups,
@@ -625,14 +627,11 @@ class DomainController extends Controller
     }
 
     public function alignFromDomain(
-        Request $request,
+        AlignDomainDatabaseRequest $request,
         Domain $domain,
         EnvironmentAligner $aligner,
     ): RedirectResponse {
-        $validated = $request->validate([
-            'source_domain_id' => ['required', 'integer', 'exists:domains,id'],
-            'allow_overwrite_production' => ['sometimes', 'boolean'],
-        ]);
+        $validated = $request->validated();
 
         $source = Domain::query()->findOrFail($validated['source_domain_id']);
 
