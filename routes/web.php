@@ -17,14 +17,13 @@
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Authenticated account/locale session language.
 // agent:   grok-4.7 | cursor | 2026-10-21 | s_generic_service | POST domains/{domain}/service.
 // agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | «critical» on routes that delete sites or overwrite databases.
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | 2FA routes removed on request, S3 restore route before {backup}.
 
 use App\Http\Controllers\Account\LocaleController;
-use App\Http\Controllers\Account\TwoFactorAuthenticationController;
 use App\Http\Controllers\AuditLogController;
 use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\NewPasswordController;
 use App\Http\Controllers\Auth\PasswordResetLinkController;
-use App\Http\Controllers\Auth\TwoFactorChallengeController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\DomainController;
 use App\Http\Controllers\DomainMemberController;
@@ -53,9 +52,6 @@ Route::middleware('guest')->group(function () {
     Route::get('login', [LoginController::class, 'create'])->name('login');
     Route::post('login', [LoginController::class, 'store']);
 
-    Route::get('login/two-factor', [TwoFactorChallengeController::class, 'create'])->name('two-factor.login');
-    Route::post('login/two-factor', [TwoFactorChallengeController::class, 'store']);
-
     Route::get('forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
     Route::post('forgot-password', [PasswordResetLinkController::class, 'store'])->name('password.email');
     Route::get('reset-password/{token}', [NewPasswordController::class, 'create'])->name('password.reset');
@@ -64,15 +60,6 @@ Route::middleware('guest')->group(function () {
 
 Route::middleware('auth')->group(function () {
     Route::post('logout', [LoginController::class, 'destroy'])->name('logout');
-
-    Route::get('account/two-factor', [TwoFactorAuthenticationController::class, 'show'])
-        ->name('account.two-factor.show');
-    Route::post('account/two-factor/prepare', [TwoFactorAuthenticationController::class, 'prepare'])
-        ->name('account.two-factor.prepare');
-    Route::post('account/two-factor/confirm', [TwoFactorAuthenticationController::class, 'confirm'])
-        ->name('account.two-factor.confirm');
-    Route::delete('account/two-factor', [TwoFactorAuthenticationController::class, 'destroy'])
-        ->name('account.two-factor.destroy');
 
     Route::get('account/locale', [LocaleController::class, 'show'])
         ->name('account.locale.show');
@@ -97,12 +84,13 @@ Route::middleware('auth')->group(function () {
         ->name('domains.backups.database.store');
     Route::post('domains/{domain}/backups/settings', [DomainController::class, 'updateBackupSettings'])
         ->name('domains.backups.settings');
-    Route::post('domains/{domain}/backups/{backup}/restore', [DomainController::class, 'restoreDatabaseBackup'])
-        ->middleware('critical')
-        ->name('domains.backups.restore');
+    // Rules: before backups/{backup}/restore, which would read «dokploy» as a backup id and answer 404.
     Route::post('domains/{domain}/backups/dokploy/restore', [DomainController::class, 'restoreDokployBackupFile'])
         ->middleware('critical')
         ->name('domains.backups.dokploy.restore');
+    Route::post('domains/{domain}/backups/{backup}/restore', [DomainController::class, 'restoreDatabaseBackup'])
+        ->middleware('critical')
+        ->name('domains.backups.restore');
     Route::post('domains/{domain}/database/import', [DomainController::class, 'importDatabaseDump'])
         ->middleware('critical')
         ->name('domains.database.import');

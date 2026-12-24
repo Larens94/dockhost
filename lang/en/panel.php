@@ -9,6 +9,7 @@
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Full panel UI copy.
 // agent:   grok-4.7 | cursor | 2026-10-21 | s_generic_service | Generic stack and create-service copy.
 // agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Critical password and attach errors.
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | 2FA copy removed, login limit, S3 restore errors.
 
 return [
     'locales' => [
@@ -19,7 +20,6 @@ return [
         'open_menu' => 'Open menu',
         'close_menu' => 'Close menu',
         'account' => 'Account',
-        'security' => 'Security (2FA)',
         'language' => 'Language',
         'logout' => 'Log out',
         'version' => 'Version',
@@ -232,6 +232,10 @@ return [
             'import_dump_success_title' => 'Import completed',
             'import_dump_error_title' => 'Import failed',
             'backup_restore_failed' => 'Restore failed: :error',
+            'backup_file_not_owned' => 'this file is not one of the domain backups. Reload the page and try again.',
+            'backup_download_unavailable' => 'Dokploy did not return a download link for this file (version 0.31 or later is required). You can restore it from Dokploy, in the Backups tab of the stack.',
+            'backup_download_failed' => 'the backup file could not be downloaded. The database was not changed.',
+            'backup_file_incomplete' => 'the backup file is incomplete or unreadable. The database was not changed.',
             'no_backups' => 'No backups yet.',
             'backup_created' => 'Database backup #:id completed.',
             'backup_restored' => 'Backup #:id restored into this domain’s database.',
@@ -523,39 +527,8 @@ return [
         'new_password' => 'New password',
         'confirm_password' => 'Confirm password',
         'save_password' => 'Save password',
-        'two_factor_title' => '2FA check',
-        'two_factor_heading' => 'Two-factor verification',
-        'two_factor_help' => 'Enter the code from your authenticator app or a recovery code.',
-        'code' => 'Code',
-        'verify' => 'Verify',
         'invalid_credentials' => 'Invalid credentials.',
-        'session_expired' => 'Session expired. Log in again.',
-        'session_invalid' => 'Invalid session. Log in again.',
-        'invalid_code' => 'Invalid code.',
-    ],
-    'account_2fa' => [
-        'title' => 'Two-factor authentication',
-        'description' => 'Protect panel access with a TOTP code.',
-        'heading' => 'Two-factor authentication (2FA)',
-        'body' => 'Optional for administrators and hosting members. After the password you will be asked for a 6-digit code from an authenticator app (Google Authenticator, Authy, and similar).',
-        'active' => '2FA is on for your account',
-        'enable' => 'Turn on 2FA',
-        'scan' => 'Scan the QR code or enter the secret key in the authenticator app.',
-        'qr_alt' => 'TOTP QR code',
-        'code_label' => '6-digit code',
-        'confirm' => 'Confirm and turn on',
-        'recovery_title' => 'Recovery codes (save them now)',
-        'recovery_help' => 'Each code works once if you lose the authenticator app.',
-        'disable_heading' => 'Turn off 2FA',
-        'current_code' => 'Current TOTP code',
-        'disable' => 'Turn off 2FA',
-        'enabled' => 'Two-factor authentication is on. Save the recovery codes.',
-        'disabled' => 'Two-factor authentication is off.',
-        'already_enabled' => 'Two-factor authentication is already on.',
-        'start_first' => 'Start 2FA setup first.',
-        'invalid_confirm' => 'Invalid code. Try again with the authenticator app.',
-        'bad_password' => 'Incorrect password.',
-        'invalid_disable' => 'Enter a valid TOTP code to turn it off.',
+        'too_many_attempts' => 'Too many sign-in attempts. Try again in :minutes minutes.',
     ],
     'customers_form' => [
         'create_title' => 'New customer',

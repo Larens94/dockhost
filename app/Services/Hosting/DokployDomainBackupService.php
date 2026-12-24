@@ -2,13 +2,16 @@
 
 // DokployDomainBackupService.php — Sync domain DB backups with Dokploy schedules and S3.
 //
-// exports: DokployDomainBackupService | DokployDomainBackupService::ensureSchedule(Domain $domain): void | DokployDomainBackupService::runManualBackup(Domain $domain): DomainBackup | DokployDomainBackupService::syncSettings(Domain $domain): void | DokployDomainBackupService::listRemoteFiles(Domain $domain): array | DokployDomainBackupService::restoreRemoteFile(Domain $domain, string $backupFile): void
+// exports: DokployDomainBackupService | DokployDomainBackupService::ensureSchedule(Domain $domain): void | DokployDomainBackupService::runManualBackup(Domain $domain): DomainBackup | DokployDomainBackupService::syncSettings(Domain $domain): void | DokployDomainBackupService::listRemoteFiles(Domain $domain): array | DokployDomainBackupService::downloadDomainFile(Domain $domain, string $backupFile): string | DokployDomainBackupService::downloadBackup(DomainBackup $backup): string
 // used_by: app/Services/Hosting/DomainBackupManager.php
 //         app/Http/Controllers/DomainController.php
 //         app/Console/Commands/ProvisionDokployDomainBackupsCommand.php
-// rules:   One Dokploy backup schedule per domain DB on shared compose MariaDB. Never log passwords or dump contents.
+// rules:   One Dokploy backup schedule per domain DB, plus one per alias tenant database. Never log passwords or dump contents.
+//          A file belongs to a domain only when its folder is exactly the domain prefix: never match by substring,
+//          or the backup of shop.example.it can be restored over example.it.
 //          backup.remove only when admin disables backups on domain — never on infra delete from this service alone.
 // agent:   composer-2.5-fast | cursor | 2026-10-21 | s_dokploy_domain_backup | Dokploy API bridge for domain DB backups
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | Tenant DB schedules, exact file ownership, download for restore
 // message:
 
 namespace App\Services\Hosting;
@@ -16,11 +19,14 @@ namespace App\Services\Hosting;
 use App\Enums\DatabaseEngine;
 use App\Models\DatabaseAccount;
 use App\Models\Domain;
+use App\Models\DomainAlias;
 use App\Models\DomainBackup;
 use App\Models\Infrastructure;
 use App\Services\Dokploy\DokployClient;
 use App\Support\DomainBackupSchedule;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
@@ -34,6 +40,9 @@ class DokployDomainBackupService
         return (bool) config('dokploy.domain_backups_enabled');
     }
 
+    /**
+     * Rules: a failing tenant database never stops the others; the first error is reported at the end.
+     */
     public function ensureSchedule(Domain $domain): void
     {
         if (! $this->isEnabled()) {
@@ -46,47 +55,24 @@ class DokployDomainBackupService
             return;
         }
 
-        $payload = $this->schedulePayload($domain, $context);
+        $failure = null;
 
         try {
-            DB::transaction(function () use ($domain, $context, $payload): void {
-                $locked = Domain::query()->whereKey($domain->id)->lockForUpdate()->firstOrFail();
-
-                $backupId = filled($locked->dokploy_backup_id)
-                    ? (string) $locked->dokploy_backup_id
-                    : $this->findExistingComposeBackupId($context, $payload);
-
-                if ($backupId !== null) {
-                    if (! filled($locked->dokploy_backup_id)) {
-                        $locked->update(['dokploy_backup_id' => $backupId]);
-                    }
-
-                    $this->dokploy->updateBackup([
-                        ...$payload,
-                        'backupId' => $backupId,
-                    ]);
-
-                    return;
-                }
-
-                $created = $this->dokploy->createBackup($payload);
-
-                try {
-                    $newId = $this->dokploy->idFrom($created, 'backupId');
-                } catch (Throwable) {
-                    $newId = $this->findExistingComposeBackupId($context, $payload);
-                }
-
-                if (! is_string($newId) || $newId === '') {
-                    throw new \RuntimeException('Dokploy did not return backupId after create.');
-                }
-
-                $locked->update(['dokploy_backup_id' => $newId]);
-            });
-
-            $domain->refresh();
+            $this->ensureBackup($domain, $this->schedulePayload($domain, $context));
         } catch (Throwable $exception) {
-            $this->failBackup($exception);
+            $failure = $exception;
+        }
+
+        foreach ($this->tenantAliases($domain) as $alias) {
+            try {
+                $this->ensureBackup($alias, $this->tenantSchedulePayload($domain, $alias, $context));
+            } catch (Throwable $exception) {
+                $failure ??= $exception;
+            }
+        }
+
+        if ($failure instanceof Throwable) {
+            $this->failBackup($failure);
         }
     }
 
@@ -99,15 +85,11 @@ class DokployDomainBackupService
         if (! $domain->backup_enabled) {
             $context = $this->resolveContext($domain);
 
-            if ($context !== null && filled($domain->dokploy_backup_id)) {
-                try {
-                    $this->dokploy->updateBackup([
-                        ...$this->schedulePayload($domain, $context),
-                        'backupId' => (string) $domain->dokploy_backup_id,
-                        'enabled' => false,
-                    ]);
-                } catch (Throwable) {
-                    // Best-effort when disabling automatic backups.
+            if ($context !== null) {
+                $this->disableBackup($domain, $this->schedulePayload($domain, $context));
+
+                foreach ($this->tenantAliases($domain) as $alias) {
+                    $this->disableBackup($alias, $this->tenantSchedulePayload($domain, $alias, $context));
                 }
             }
 
@@ -117,11 +99,92 @@ class DokployDomainBackupService
         $this->ensureSchedule($domain);
     }
 
+    /**
+     * Create or update the Dokploy schedule whose id is stored on the domain or on the alias.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function ensureBackup(Domain|DomainAlias $owner, array $payload): void
+    {
+        DB::transaction(function () use ($owner, $payload): void {
+            $locked = $owner->newQuery()->whereKey($owner->getKey())->lockForUpdate()->firstOrFail();
+
+            $backupId = filled($locked->dokploy_backup_id)
+                ? (string) $locked->dokploy_backup_id
+                : $this->findExistingComposeBackupId($payload);
+
+            if ($backupId !== null) {
+                if (! filled($locked->dokploy_backup_id)) {
+                    $locked->update(['dokploy_backup_id' => $backupId]);
+                }
+
+                $this->dokploy->updateBackup([
+                    ...$payload,
+                    'backupId' => $backupId,
+                ]);
+
+                return;
+            }
+
+            $created = $this->dokploy->createBackup($payload);
+
+            try {
+                $newId = $this->dokploy->idFrom($created, 'backupId');
+            } catch (Throwable) {
+                $newId = $this->findExistingComposeBackupId($payload);
+            }
+
+            if (! is_string($newId) || $newId === '') {
+                throw new \RuntimeException('Dokploy did not return backupId after create.');
+            }
+
+            $locked->update(['dokploy_backup_id' => $newId]);
+        });
+
+        $owner->refresh();
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function disableBackup(Domain|DomainAlias $owner, array $payload): void
+    {
+        if (! filled($owner->dokploy_backup_id)) {
+            return;
+        }
+
+        try {
+            $this->dokploy->updateBackup([
+                ...$payload,
+                'backupId' => (string) $owner->dokploy_backup_id,
+                'enabled' => false,
+            ]);
+        } catch (Throwable) {
+            // Best-effort when disabling automatic backups.
+        }
+    }
+
+    /**
+     * @return Collection<int, DomainAlias>
+     */
+    private function tenantAliases(Domain $domain): Collection
+    {
+        return $domain->aliases()
+            ->whereNotNull('tenant_database_name')
+            ->where('tenant_database_name', '!=', '')
+            ->orderBy('id')
+            ->get();
+    }
+
     public function runManualBackup(Domain $domain): DomainBackup
     {
         $context = $this->requireContext($domain);
 
-        $this->ensureSchedule($domain->refresh());
+        try {
+            $this->ensureBackup($domain, $this->schedulePayload($domain->refresh(), $context));
+        } catch (Throwable $exception) {
+            $this->failBackup($exception);
+        }
 
         if (! filled($domain->dokploy_backup_id)) {
             throw ValidationException::withMessages([
@@ -217,70 +280,81 @@ class DokployDomainBackupService
         return $this->discoverRemoteSqlFiles($domain, $context);
     }
 
-    public function restoreRemoteFile(Domain $domain, string $backupFile): void
+    /**
+     * Download one of the domain's own backup files. The caller deletes the returned temporary file.
+     *
+     * Rules:   NEVER accept a path that is not in listRemoteFiles(): the value comes from the browser.
+     */
+    public function downloadDomainFile(Domain $domain, string $backupFile): string
     {
-        $context = $this->requireContext($domain);
-        $backupFile = trim($backupFile);
+        $this->requireContext($domain);
 
-        if ($backupFile === '') {
-            throw ValidationException::withMessages([
-                'backup' => __('panel.domains.show.backup_restore_failed', ['error' => 'Backup file path is required.']),
-            ]);
+        $owned = array_map(
+            fn (array $file): string => (string) ($file['Path'] ?? $file['Name'] ?? ''),
+            $this->listRemoteFiles($domain),
+        );
+
+        if ($backupFile === '' || ! in_array($backupFile, $owned, true)) {
+            $this->failRestore(__('panel.domains.show.backup_file_not_owned'));
         }
 
-        $composeId = $context['compose_id'];
-        $rootPassword = $context['root_password'];
-
-        if ($rootPassword === '') {
-            throw ValidationException::withMessages([
-                'backup' => __('panel.domains.show.backup_restore_failed', [
-                    'error' => 'MariaDB root password missing on infrastructure — heal credentials first.',
-                ]),
-            ]);
-        }
-
-        try {
-            $this->dokploy->restoreComposeBackup([
-                'databaseId' => $composeId,
-                'backupType' => 'compose',
-                'databaseType' => 'mariadb',
-                'databaseName' => $context['database_name'],
-                'backupFile' => $backupFile,
-                'destinationId' => $context['destination_id'],
-                'metadata' => [
-                    'serviceName' => config('dokploy.compose_mariadb_service_name', 'mariadb'),
-                    'mariadb' => [
-                        'databaseUser' => 'root',
-                        'databasePassword' => $rootPassword,
-                    ],
-                ],
-            ]);
-        } catch (Throwable $exception) {
-            throw ValidationException::withMessages([
-                'backup' => __('panel.domains.show.backup_restore_failed', [
-                    'error' => $this->dokploy->errorMessage($exception),
-                ]),
-            ]);
-        }
+        return $this->download((string) $domain->dokploy_backup_id, $backupFile);
     }
 
-    public function restoreDomainBackup(DomainBackup $backup, Domain $domain): void
+    /**
+     * Download the file recorded for a backup run. The caller deletes the returned temporary file.
+     */
+    public function downloadBackup(DomainBackup $backup): string
     {
-        if ($backup->storage_provider !== 'dokploy') {
-            throw ValidationException::withMessages([
-                'backup' => __('panel.domains.show.backup_restore_failed', ['error' => 'Legacy local backup — use panel import or restore file from list.']),
-            ]);
-        }
-
         $path = $backup->meta['backup_file'] ?? null;
 
         if (! is_string($path) || $path === '') {
-            throw ValidationException::withMessages([
-                'backup' => __('panel.domains.show.backup_restore_failed', ['error' => 'No S3 file path recorded for this backup run.']),
-            ]);
+            $this->failRestore('No S3 file path recorded for this backup run.');
         }
 
-        $this->restoreRemoteFile($domain, $path);
+        return $this->download((string) $backup->dokploy_backup_id, $path);
+    }
+
+    /**
+     * Rules: the link is signed and HTTP client errors contain it: NEVER forward those messages.
+     */
+    private function download(string $backupId, string $backupFile): string
+    {
+        if ($backupId === '') {
+            $this->failRestore(__('panel.domains.show.backup_dokploy_not_configured'));
+        }
+
+        try {
+            $url = $this->dokploy->backupDownloadUrl($backupId, basename($backupFile));
+        } catch (Throwable) {
+            $url = '';
+        }
+
+        if ($url === '') {
+            $this->failRestore(__('panel.domains.show.backup_download_unavailable'));
+        }
+
+        $target = tempnam(sys_get_temp_dir(), 'dokhosts-restore-');
+
+        if ($target === false) {
+            $this->failRestore(__('panel.domains.show.backup_download_failed'));
+        }
+
+        try {
+            Http::timeout(600)->sink($target)->get($url)->throw();
+        } catch (Throwable) {
+            @unlink($target);
+            $this->failRestore(__('panel.domains.show.backup_download_failed'));
+        }
+
+        return $target;
+    }
+
+    private function failRestore(string $error): never
+    {
+        throw ValidationException::withMessages([
+            'backup' => __('panel.domains.show.backup_restore_failed', ['error' => $error]),
+        ]);
     }
 
     /**
@@ -369,6 +443,21 @@ class DokployDomainBackupService
      * @param  array{database_name: string, destination_id: string, compose_id: string, root_password: string}  $context
      * @return array<string, mixed>
      */
+    private function tenantSchedulePayload(Domain $domain, DomainAlias $alias, array $context): array
+    {
+        $database = (string) $alias->tenant_database_name;
+
+        return [
+            ...$this->schedulePayload($domain, $context),
+            'database' => $database,
+            'prefix' => $this->infraPrefix($domain).'/tenants/'.Str::lower((string) $domain->fqdn).'/'.Str::lower($database),
+        ];
+    }
+
+    /**
+     * @param  array{database_name: string, destination_id: string, compose_id: string, root_password: string}  $context
+     * @return array<string, mixed>
+     */
     private function composeMetadata(array $context): array
     {
         $metadata = [
@@ -400,13 +489,12 @@ class DokployDomainBackupService
     }
 
     /**
-     * @param  array{database_name: string, destination_id: string, compose_id: string, root_password: string}  $context
      * @param  array<string, mixed>  $payload
      */
-    private function findExistingComposeBackupId(array $context, array $payload): ?string
+    private function findExistingComposeBackupId(array $payload): ?string
     {
         try {
-            $backups = $this->dokploy->backupsOnCompose($context['compose_id']);
+            $backups = $this->dokploy->backupsOnCompose((string) $payload['composeId']);
         } catch (Throwable) {
             return null;
         }
@@ -482,10 +570,12 @@ class DokployDomainBackupService
 
     private function backupPrefix(Domain $domain): string
     {
-        $slug = Str::slug((string) ($domain->infra_slug ?: 'infra'), '-');
-        $host = Str::lower((string) $domain->fqdn);
+        return $this->infraPrefix($domain).'/'.Str::lower((string) $domain->fqdn);
+    }
 
-        return "{$slug}/{$host}";
+    private function infraPrefix(Domain $domain): string
+    {
+        return Str::slug((string) ($domain->infra_slug ?: 'infra'), '-');
     }
 
     private function cronFor(Domain $domain): string
@@ -538,58 +628,29 @@ class DokployDomainBackupService
      */
     private function discoverRemoteSqlFiles(Domain $domain, array $context): array
     {
-        $fqdn = Str::lower((string) $domain->fqdn);
-        $prefixLower = strtolower($this->backupPrefix($domain));
-        $databaseName = strtolower($context['database_name']);
         $byPath = [];
+        $directories = $this->s3DirectoryListingSearches($domain, $context);
 
-        foreach ($this->s3DirectoryListingSearches($domain, $context) as $directory) {
+        foreach ($directories as $directory) {
             $this->mergeListedBackupEntries(
                 $byPath,
                 $this->listBackupDirectory($context['destination_id'], $directory),
             );
         }
 
-        foreach ($byPath as $path => $file) {
-            if (($file['IsDir'] ?? false) !== true) {
-                continue;
-            }
-
-            $pathLower = strtolower((string) $path);
-
-            if (! str_contains($pathLower, $fqdn)) {
-                continue;
-            }
-
-            $this->mergeListedBackupEntries(
-                $byPath,
-                $this->listBackupDirectory($context['destination_id'], $path),
-            );
-        }
+        $owned = array_map(fn (string $directory): string => strtolower(rtrim($directory, '/')), $directories);
 
         $filtered = array_values(array_filter(
             $byPath,
-            function (array $file) use ($fqdn, $databaseName, $prefixLower): bool {
+            function (array $file) use ($owned): bool {
                 if (($file['IsDir'] ?? true) === true) {
                     return false;
                 }
 
-                $name = (string) ($file['Name'] ?? '');
-                $path = strtolower((string) ($file['Path'] ?? $name));
+                $path = (string) ($file['Path'] ?? '');
 
-                if ($name === '' && $path === '') {
-                    return false;
-                }
-
-                $label = $name !== '' ? $name : $path;
-
-                if (! $this->looksLikeSqlDump($label)) {
-                    return false;
-                }
-
-                return str_contains($path, $fqdn)
-                    || ($databaseName !== '' && str_contains($path, $databaseName))
-                    || str_contains($path, $prefixLower);
+                return $this->looksLikeSqlDump($path)
+                    && in_array(strtolower(dirname($path)), $owned, true);
             },
         ));
 
@@ -613,7 +674,6 @@ class DokployDomainBackupService
         $panelPrefix = $this->backupPrefix($domain);
         $searches = [
             $this->ensureTrailingSlash($panelPrefix),
-            $this->ensureTrailingSlash(Str::before($panelPrefix, '/')),
         ];
 
         try {

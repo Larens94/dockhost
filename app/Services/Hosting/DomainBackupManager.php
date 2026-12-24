@@ -2,7 +2,7 @@
 
 // DomainBackupManager.php — Create/restore/import domain database backups over the network (no Dokploy exec).
 //
-// exports: DomainBackupManager | DomainBackupManager::createDatabaseBackup(Domain $domain): DomainBackup | DomainBackupManager::restoreDatabaseBackup(DomainBackup $backup, ?Domain $into = null): void | DomainBackupManager::importSqlDump(Domain $domain, UploadedFile $file, bool $allowOverwriteProduction = false): DomainBackup
+// exports: DomainBackupManager | DomainBackupManager::createDatabaseBackup(Domain $domain): DomainBackup | DomainBackupManager::restoreDatabaseBackup(DomainBackup $backup, ?Domain $into = null): void | DomainBackupManager::restoreRemoteFile(Domain $domain, string $backupFile): void | DomainBackupManager::importSqlDump(Domain $domain, UploadedFile $file, bool $allowOverwriteProduction = false): DomainBackup
 // used_by: app/Http/Controllers/DomainController.php
 // rules:   DB dump via admin PDO on shared MariaDB — GRANT stays one-database for site users.
 //          File/volume backup is recorded as kind=files with a clear “not yet wired” error until SFTP pull lands.
@@ -13,6 +13,7 @@
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_import | SQL dump upload import
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_site_pdo | Site-user PDO for dump/import/restore
 //          composer-2.5-fast | cursor | 2026-10-12 | s_db_import_parser | SqlDumpStatementSplitter for phpMyAdmin dumps
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | Dokploy dumps are downloaded and applied by the panel
 // message:
 
 namespace App\Services\Hosting;
@@ -24,6 +25,7 @@ use App\Models\DomainBackup;
 use App\Models\Infrastructure;
 use App\Models\InfrastructureEnvironment;
 use App\Services\Infra\MysqlCredentialHealer;
+use App\Support\SqlDumpFileReader;
 use App\Support\SqlDumpStatementSplitter;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
@@ -111,7 +113,7 @@ class DomainBackupManager
                 ]);
             }
 
-            $this->dokployBackups->restoreDomainBackup($backup, $domain);
+            $this->applyDownloadedDump($domain, $this->dokployBackups->downloadBackup($backup));
 
             return;
         }
@@ -139,6 +141,34 @@ class DomainBackupManager
         }
 
         $this->applySqlToDomain($domain, $sql, 'backup');
+    }
+
+    /**
+     * Restore one of the domain's own S3 dumps into its database.
+     */
+    public function restoreRemoteFile(Domain $domain, string $backupFile): void
+    {
+        $this->applyDownloadedDump($domain, $this->dokployBackups->downloadDomainFile($domain, $backupFile));
+    }
+
+    /**
+     * Rules: check the dump before the first statement: a cut file would leave the site with half a database.
+     */
+    private function applyDownloadedDump(Domain $domain, string $path): void
+    {
+        try {
+            if (! SqlDumpFileReader::isComplete($path)) {
+                throw ValidationException::withMessages([
+                    'backup' => __('panel.domains.show.backup_restore_failed', [
+                        'error' => __('panel.domains.show.backup_file_incomplete'),
+                    ]),
+                ]);
+            }
+
+            $this->applyStatements($domain, SqlDumpFileReader::statements($path), 'backup');
+        } finally {
+            @unlink($path);
+        }
     }
 
     public function importSqlDump(
@@ -282,6 +312,14 @@ class DomainBackupManager
 
     private function applySqlToDomain(Domain $domain, string $sql, string $errorKey): void
     {
+        $this->applyStatements($domain, SqlDumpStatementSplitter::statements($sql), $errorKey);
+    }
+
+    /**
+     * @param  iterable<int, string>  $statements
+     */
+    private function applyStatements(Domain $domain, iterable $statements, string $errorKey): void
+    {
         $account = $domain->databaseAccounts()->orderBy('id')->first();
         $infrastructure = $account?->infrastructure
             ?? ($account ? Infrastructure::query()->where('slug', $account->infra_slug)->first() : null);
@@ -295,7 +333,7 @@ class DomainBackupManager
         try {
             $pdo = $this->sitePdo($account, $infrastructure);
 
-            foreach (SqlDumpStatementSplitter::statements($sql) as $statement) {
+            foreach ($statements as $statement) {
                 if ($this->shouldSkipImportedStatement($statement)) {
                     continue;
                 }

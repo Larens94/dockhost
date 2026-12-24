@@ -26,10 +26,12 @@
 //         tests/Feature/SubscriptionTest.php
 // rules:   is_admin=true bypasses domain_user pivot — full panel. Members MUST have domain_user rows only.
 //          Never grant is_admin via domain IAM — owner/developer/readonly on pivot only.
+//          2FA was removed on 2026-12-24 but its columns are still in the table: keep them Hidden.
 // agent:   codedna-cli (no-llm) | codedna-cli | 2026-09-21 | codedna-cli | initial CodeDNA annotation pass
 // agent:   composer-2.5-fast | cursor | 2026-09-24 | s_domain_acl | is_admin + domains() pivot for hosting-scoped access.
 // agent:   composer-2.5-fast | cursor | 2026-09-24 | s_domain_iam | domainMemberRole + mutate/IAM helpers.
 // agent:   composer-2.5-fast | cursor | 2026-09-24 | s_panel_2fa | Optional TOTP + recovery codes.
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | 2FA removed
 
 namespace App\Models;
 
@@ -42,7 +44,6 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
-use Illuminate\Support\Facades\Crypt;
 
 #[Fillable(['name', 'email', 'password', 'is_admin'])]
 #[Hidden(['password', 'remember_token', 'two_factor_secret', 'two_factor_recovery_codes'])]
@@ -62,19 +63,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'is_admin' => 'boolean',
-            'two_factor_confirmed_at' => 'datetime',
-            'two_factor_recovery_codes' => 'array',
         ];
-    }
-
-    public function hasTwoFactorEnabled(): bool
-    {
-        return $this->two_factor_confirmed_at !== null && filled($this->two_factor_secret);
-    }
-
-    public function twoFactorSecretPlain(): string
-    {
-        return Crypt::decryptString((string) $this->two_factor_secret);
     }
 
     public function isAdmin(): bool

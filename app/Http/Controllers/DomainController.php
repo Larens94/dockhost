@@ -31,6 +31,7 @@ use App\Http\Requests\DestroyDomainRequest;
 use App\Http\Requests\ImportDomainDatabaseDumpRequest;
 use App\Http\Requests\MutateDomainDatabaseAccountRequest;
 use App\Http\Requests\MutateDomainSftpUserRequest;
+use App\Http\Requests\RestoreDokployBackupFileRequest;
 use App\Http\Requests\ResyncDomainDatabaseUsersRequest;
 use App\Http\Requests\StoreDomainAliasRequest;
 use App\Http\Requests\StoreDomainDatabaseRequest;
@@ -521,15 +522,18 @@ class DomainController extends Controller
     }
 
     public function restoreDokployBackupFile(
-        Request $request,
+        RestoreDokployBackupFileRequest $request,
         Domain $domain,
-        DokployDomainBackupService $dokployBackups,
+        DomainBackupManager $backups,
+        AuditLogger $audit,
     ): RedirectResponse {
-        $validated = $request->validate([
-            'backup_file' => ['required', 'string', 'max:2048'],
-        ]);
+        $backupFile = $request->validated('backup_file');
+        $backups->restoreRemoteFile($domain, $backupFile);
 
-        $dokployBackups->restoreRemoteFile($domain, $validated['backup_file']);
+        $audit->record('domain.backup.restore_remote', $domain, [
+            'fqdn' => $domain->fqdn,
+            'backup_file' => $backupFile,
+        ]);
 
         return $this->redirectToDomain($domain, 'database')
             ->with('success', __('panel.domains.show.backup_restored_remote'));

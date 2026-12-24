@@ -9,6 +9,7 @@
 // agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Full panel UI copy.
 // agent:   grok-4.7 | cursor | 2026-10-21 | s_generic_service | Generic stack and create-service copy.
 // agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Critical password and attach errors.
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | 2FA copy removed, login limit, S3 restore errors.
 
 return [
     'locales' => [
@@ -19,7 +20,6 @@ return [
         'open_menu' => 'Apri menu',
         'close_menu' => 'Chiudi menu',
         'account' => 'Account',
-        'security' => 'Sicurezza (2FA)',
         'language' => 'Lingua',
         'logout' => 'Esci',
         'version' => 'Versione',
@@ -232,6 +232,10 @@ return [
             'import_dump_success_title' => 'Import completato',
             'import_dump_error_title' => 'Import fallito',
             'backup_restore_failed' => 'Ripristino fallito: :error',
+            'backup_file_not_owned' => 'questo file non è tra i backup del dominio. Ricarica la pagina e riprova.',
+            'backup_download_unavailable' => 'Dokploy non ha dato il link per scaricare il file (serve la versione 0.31 o successiva). Puoi ripristinarlo da Dokploy, nella scheda Backup dello stack.',
+            'backup_download_failed' => 'non riesco a scaricare il file di backup. Il database non è stato toccato.',
+            'backup_file_incomplete' => 'il file di backup è incompleto o non leggibile. Il database non è stato toccato.',
             'no_backups' => 'Nessun backup ancora.',
             'backup_created' => 'Backup database #:id completato.',
             'backup_restored' => 'Backup #:id ripristinato sul database di questo dominio.',
@@ -523,39 +527,8 @@ return [
         'new_password' => 'Nuova password',
         'confirm_password' => 'Conferma password',
         'save_password' => 'Salva password',
-        'two_factor_title' => 'Verifica 2FA',
-        'two_factor_heading' => 'Verifica a due fattori',
-        'two_factor_help' => 'Inserisci il codice dall’app autenticatore o un codice di recupero.',
-        'code' => 'Codice',
-        'verify' => 'Verifica',
         'invalid_credentials' => 'Credenziali non valide.',
-        'session_expired' => 'Sessione scaduta. Accedi di nuovo.',
-        'session_invalid' => 'Sessione non valida. Accedi di nuovo.',
-        'invalid_code' => 'Codice non valido.',
-    ],
-    'account_2fa' => [
-        'title' => 'Autenticazione a due fattori',
-        'description' => 'Proteggi l’accesso al pannello con un codice TOTP.',
-        'heading' => 'Autenticazione a due fattori (2FA)',
-        'body' => 'Opzionale per amministratori e membri hosting. Dopo la password ti verrà chiesto un codice a 6 cifre dall’app autenticatore (Google Authenticator, Authy, ecc.).',
-        'active' => '2FA attiva sul tuo account',
-        'enable' => 'Attiva 2FA',
-        'scan' => 'Scansiona il QR o inserisci la chiave segreta nell’app autenticatore.',
-        'qr_alt' => 'QR code TOTP',
-        'code_label' => 'Codice a 6 cifre',
-        'confirm' => 'Conferma e attiva',
-        'recovery_title' => 'Codici di recupero (salvali ora)',
-        'recovery_help' => 'Ogni codice si usa una sola volta se perdi l’app autenticatore.',
-        'disable_heading' => 'Disattiva 2FA',
-        'current_code' => 'Codice TOTP attuale',
-        'disable' => 'Disattiva 2FA',
-        'enabled' => 'Autenticazione a due fattori attivata. Conserva i codici di recupero.',
-        'disabled' => 'Autenticazione a due fattori disattivata.',
-        'already_enabled' => 'L’autenticazione a due fattori è già attiva.',
-        'start_first' => 'Avvia prima la configurazione 2FA.',
-        'invalid_confirm' => 'Codice non valido. Riprova con l’app autenticatore.',
-        'bad_password' => 'Password non corretta.',
-        'invalid_disable' => 'Inserisci un codice TOTP valido per disattivare.',
+        'too_many_attempts' => 'Troppi tentativi di accesso. Riprova tra :minutes minuti.',
     ],
     'customers_form' => [
         'create_title' => 'Nuovo cliente',

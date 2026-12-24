@@ -6,6 +6,7 @@
 // used_by: app/Services/Hosting/DomainAliasManager.php | app/Http/Controllers/DomainController.php
 // rules:   Multi-tenancy: web_service without redirect_301 keeps Host = alias on the same Dokploy app.
 // agent:   composer-2.5-fast | cursor | 2026-10-12 | s_domain_alias | DomainAlias model
+// agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | dokploy_backup_id for the tenant database
 // message:
 
 namespace App\Models;
@@ -27,6 +28,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'sync_dns',
     'dokploy_domain_id',
     'tenant_database_name',
+    'dokploy_backup_id',
 ])]
 class DomainAlias extends Model
 {

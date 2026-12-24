@@ -11,6 +11,7 @@
            claude-opus-5-5 | anthropic | 2026-12-13 | s_20261213_tenant_grants | Confirm DB reset, show database_account errors
            grok-4.7 | cursor | 2026-10-21 | s_generic_service | Button creates a generic Dokploy service from hosting-only domains
   agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
+  agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | Show restore errors
 -->
 
 <script setup>
@@ -463,6 +464,11 @@ const saveBackupSettings = () => {
     backupSettingsForm.post(actionUrl(`/domains/${props.domain.id}/backups/settings`), { preserveScroll: true });
 };
 
+// Rules: a refused restore must be visible: its form is temporary, so the message goes under the backup button.
+const showBackupError = (errors) => {
+    backupForm.setError('backup', errors.backup || Object.values(errors)[0]);
+};
+
 const restoreDatabaseBackup = (backupId) => {
     const form = useForm({});
 
@@ -471,7 +477,7 @@ const restoreDatabaseBackup = (backupId) => {
         form,
         send: (options) =>
             form.post(actionUrl(`/domains/${props.domain.id}/backups/${backupId}/restore`), options),
-        options: { preserveScroll: true },
+        options: { preserveScroll: true, onError: showBackupError },
     });
 };
 
@@ -483,7 +489,7 @@ const restoreDokployBackupFile = (backupFile) => {
         form,
         send: (options) =>
             form.post(actionUrl(`/domains/${props.domain.id}/backups/dokploy/restore`), options),
-        options: { preserveScroll: true },
+        options: { preserveScroll: true, onError: showBackupError },
     });
 };
 

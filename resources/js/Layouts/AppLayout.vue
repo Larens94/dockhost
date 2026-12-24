@@ -7,6 +7,7 @@
   agent:   composer-2.5-fast | cursor | 2026-09-24 | s_panel_smtp | Nav link SMTP for admins.
   agent:   grok-4.7 | cursor | 2026-10-08 | s_panel_locale | Locale-aware nav and account language link.
   agent:   claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Ask the critical password
+  agent:   claude-opus-5-6 | anthropic | 2026-12-24 | s_20261224_backup_restore | 2FA link removed
 -->
 
 <script setup>
@@ -287,17 +288,6 @@ const navItems = computed(() => {
                         :class="collapsed ? 'left-full ml-2' : ''"
                         role="menu"
                     >
-                        <Link
-                            href="/account/two-factor"
-                            role="menuitem"
-                            class="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-neutral-700 hover:bg-neutral-50"
-                            @click="accountOpen = false"
-                        >
-                            <svg class="h-4 w-4 text-neutral-400" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
-                                <path stroke-linecap="round" stroke-linejoin="round" d="M16.5 10.5V6.75a4.5 4.5 0 0 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-                            </svg>
-                            {{ t('layout.security') }}
-                        </Link>
                         <Link
                             href="/account/locale"
                             role="menuitem"

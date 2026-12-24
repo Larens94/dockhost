@@ -644,11 +644,19 @@ class DokployClient
     }
 
     /**
-     * @param  array<string, mixed>  $payload
+     * Temporary download link (15 minutes) for one file of a backup schedule. Needs Dokploy 0.31 or later.
+     *
+     * Rules:   The link is signed: NEVER log it or show it. Dokploy has no HTTP procedure that restores a backup
+     *          (restoreBackupWithLogs is a websocket subscription), so the panel downloads and applies the dump.
      */
-    public function restoreComposeBackup(array $payload): array
+    public function backupDownloadUrl(string $backupId, string $fileName): string
     {
-        return $this->post('backup.restoreBackup', $payload, 600);
+        $url = data_get($this->post('backup.getDownloadUrl', [
+            'backupId' => $backupId,
+            'fileName' => $fileName,
+        ], 60), 'url');
+
+        return is_string($url) ? $url : '';
     }
 
     /**

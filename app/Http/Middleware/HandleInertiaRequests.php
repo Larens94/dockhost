@@ -48,10 +48,7 @@ class HandleInertiaRequests extends Middleware
             'translations' => is_array($translations) ? $translations : [],
             'auth' => [
                 'user' => $request->user() instanceof User
-                    ? [
-                        ...$request->user()->only(['id', 'name', 'email', 'is_admin']),
-                        'two_factor_enabled' => $request->user()->hasTwoFactorEnabled(),
-                    ]
+                    ? $request->user()->only(['id', 'name', 'email', 'is_admin'])
                     : null,
             ],
             'revealedCredential' => fn () => $request->session()->get('revealed_credential'),
