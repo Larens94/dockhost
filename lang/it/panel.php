@@ -684,6 +684,8 @@ return [
         'attach_in_progress' => 'Collegamento già in corso per questo dominio. Attendi un momento e ricarica la pagina.',
         'attach_already_linked' => 'Questo dominio ha già un’Application su Dokploy.',
         'attach_name_taken' => 'Su Dokploy esiste già un’Application chiamata «:fqdn». Non ne creo una seconda: controllala su Dokploy.',
+        'application_not_deleted' => 'Dokploy non ha eliminato l’Application di «:fqdn», quindi il dominio resta nel pannello. Riprova tra poco. Risposta: :reason',
+        'site_folder_invalid' => 'La cartella dei file di questo sito non è valida. Non è stato creato niente: controlla il percorso nella scheda SFTP.',
         'infra_required' => 'Scegli un’infrastruttura creata da DokHosts.',
         'infra_panel_only' => 'Solo gli stack creati da DokHosts si possono assegnare.',
         'infra_panel_only_old' => 'Solo gli stack creati da DokHosts si possono assegnare. infra-old resta fuori.',

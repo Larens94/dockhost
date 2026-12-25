@@ -18,6 +18,7 @@
 //          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Hosting-only domains can create a generic Dokploy app
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | Attach restores the stack on failure and refuses duplicate applications
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_sftp | Check the SFTP sidecar before creating or deleting anything
+//          claude-opus-5-6 | anthropic | 2026-12-25 | s_20261225_folder | Decommission keeps the domain when Dokploy refuses; provision checks the name first
 //          claude-fable-5-2 | anthropic | 2026-12-17 | s_20261217_names | freeName: no folder, database or user shared by similar domains
 
 namespace App\Services\Hosting;
@@ -83,6 +84,10 @@ class DomainProvisioner
         }
 
         $this->sftpDaemonSync->assertKeepsSiteFiles($infrastructure, 'infra_slug');
+
+        if ($stack->createsApplication()) {
+            $this->dokployApplicationAttacher->assertNameIsFree($fqdn);
+        }
 
         return DB::transaction(function () use ($subscription, $attributes, $fqdn, $infrastructure, $createDatabase, $stack): Domain {
             $domain = Domain::query()->create([
@@ -225,6 +230,12 @@ class DomainProvisioner
         return $application;
     }
 
+    /**
+     * Delete the Dokploy application, then the domain.
+     *
+     * Rules:   When Dokploy refuses, the domain MUST stay in the panel: otherwise the site keeps running and nobody sees it.
+     *          An application already removed on Dokploy is not an error, so a second attempt always gets through.
+     */
     public function decommission(Domain $domain): void
     {
         $domain->load(['dokployApplication', 'infrastructure']);
@@ -241,7 +252,15 @@ class DomainProvisioner
                 $this->dokploy->deleteApplication([
                     'applicationId' => $applicationId,
                 ]);
-            } catch (Throwable) {
+            } catch (Throwable $exception) {
+                if (! $this->dokploy->isMissingApplication($exception)) {
+                    throw ValidationException::withMessages([
+                        'domain' => __('panel.validation.application_not_deleted', [
+                            'fqdn' => $domain->fqdn,
+                            'reason' => $this->dokploy->errorMessage($exception),
+                        ]),
+                    ]);
+                }
             }
         }
 

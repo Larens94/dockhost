@@ -250,14 +250,15 @@ class DomainProvisionTest extends TestCase
             && $request['createEnvFile'] === false);
 
         Http::assertSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/mounts.create'
-            && $request['volumeName'] === 'infra1_data'
-            && $request['mountPath'] === '/data'
+            && $request['type'] === 'bind'
+            && $request['hostPath'] === '/var/lib/docker/volumes/infra1_data/_data/sftp_shop_acme_test'
+            && $request['mountPath'] === rtrim((string) config('infra.storage_root'), '/').'/sftp_shop_acme_test'
             && $request['serviceId'] === 'app-1');
 
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.saveGitProvider');
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.deploy');
 
-        Http::assertSentCount(11);
+        Http::assertSentCount(12);
         Http::assertSent(fn (Request $request): bool => $request->url() === 'https://dokploy.test/api/application.saveEnvironment'
             && str_contains((string) $request['env'], '_dokhosts_storage'));
 
@@ -313,7 +314,7 @@ class DomainProvisionTest extends TestCase
             && ! str_contains((string) $request['env'], 'APP_ENV='));
 
         Http::assertSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/mounts.create'
-            && $request['volumeName'] === 'infra1_data');
+            && $request['hostPath'] === '/var/lib/docker/volumes/infra1_data/_data/sftp_php_acme_test');
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.saveGitProvider');
     }
 
@@ -541,6 +542,7 @@ class DomainProvisionTest extends TestCase
     {
         Http::preventStrayRequests();
         Http::fake([
+            'https://dokploy.test/api/project.all' => Http::response([]),
             'https://dokploy.test/api/application.create' => Http::response(['applicationId' => 'app-orphan']),
             'https://dokploy.test/api/application.saveEnvironment' => Http::response([
                 'message' => 'Input validation failed',

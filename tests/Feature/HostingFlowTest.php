@@ -142,8 +142,8 @@ class HostingFlowTest extends TestCase
             && $request['environmentId'] === 'env-infra-1');
         Http::assertNotSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/application.deploy');
         Http::assertSent(fn ($request): bool => $request->url() === 'https://dokploy.test/api/mounts.create'
-            && $request['volumeName'] === 'infra1_data');
-        Http::assertSentCount(11);
+            && $request['hostPath'] === '/var/lib/docker/volumes/infra1_data/_data/sftp_laravel_acme_test');
+        Http::assertSentCount(12);
     }
 
     public function test_laravel_attach_fails_without_infrastructure_environment_id(): void

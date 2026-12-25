@@ -12,6 +12,7 @@
 //          NIXPACKS_START_CMD must use config:clear, not config:cache: Dokploy injects DB_* at runtime and config:cache can bake a stale DB password (1045 on sessions).
 //          Laravel and PHP NIXPACKS_INSTALL_CMD must pass composer --no-scripts --no-interaction so package:discover does not boot the app against DB_HOST during the image build. Dokploy sends the same env to build and runtime, so do not unset DB_*. Panel deploy refreshes only that install command from the preset. Runtime NIXPACKS_START_CMD still runs migrate on dokploy-network.
 //          APP_URL, ASSET_URL must be https://{fqdn} and TRUSTED_PROXIES=* behind Traefik or Inertia/Vite emit http:// URLs (mixed content).
+//          NEVER mount the whole {slug}_data volume on a site: mount only its own folder, at the same path as DOKHOSTS_STORAGE_PATH. Applications created before 2026-12-25 still have the whole volume.
 //          After a site DB password reset, syncDatabaseCredentials MUST rewrite DB_* on the Dokploy app and deploy — otherwise the running container keeps the old DB_PASSWORD and every login/session looks like “password errata”.
 // agent:   grok-4.7 | cursor | 2026-09-22 | s_20260922_composer_install | Install command runs composer before npm so artisan finds vendor
 //          grok-4.7 | cursor | 2026-09-22 | s_20260922_nginx_logdir | Start mkdir /var/log/nginx so nginx does not emerg on boot
@@ -26,6 +27,7 @@
 //          composer-2.5-fast | cursor | 2026-10-11 | s_db_pass_sync | Push DB_* + deploy after panel password reset
 //          grok-4.7 | cursor | 2026-10-21 | s_generic_service | Generic stack has no Nixpacks install or start command
 //          claude-fable-5-2 | anthropic | 2026-12-16 | s_20261216_critical | assertNameIsFree, PORT for generic services
+//          claude-opus-5-6 | anthropic | 2026-12-25 | s_20261225_folder | A new site mounts only its own storage folder
 // message: Site GRANT stays one-database via MysqlProvisioner; admin infra user may keep *.*.
 
 namespace App\Services\Dokploy;
@@ -107,6 +109,7 @@ class DokployApplicationAttacher
         $environmentId = (string) $infrastructure->dokploy_environment_id;
         $account = $domain->databaseAccounts()->first();
         $storagePath = $this->storagePath($domain, $infrastructure);
+        $siteFolder = $this->siteFolderOnServer($storagePath, $infrastructure);
 
         $payload = [
             'name' => $domain->fqdn,
@@ -138,9 +141,9 @@ class DokployApplicationAttacher
             ]);
 
             $this->dokploy->createMount([
-                'type' => 'volume',
-                'volumeName' => $infrastructure->slug.'_data',
-                'mountPath' => '/data',
+                'type' => 'bind',
+                'hostPath' => $siteFolder,
+                'mountPath' => $storagePath,
                 'serviceType' => 'application',
                 'serviceId' => $applicationId,
             ]);
@@ -576,6 +579,28 @@ class DokployApplicationAttacher
         }
 
         return rtrim($infrastructure->storage_root, '/').'/'.$this->appName($domain->fqdn);
+    }
+
+    /**
+     * Folder of this site inside the {slug}_data volume, as the server sees it.
+     *
+     * Rules:   Only a folder below storage_root is accepted. The root itself, or a path with «..», would give the site the files of all the others.
+     *          The folder must already exist: the SFTP sidecar creates it with the domain, and Docker refuses a bind to a missing path.
+     */
+    private function siteFolderOnServer(string $storagePath, Infrastructure $infrastructure): string
+    {
+        $root = rtrim((string) $infrastructure->storage_root, '/').'/';
+        $folder = str_starts_with($storagePath, $root) ? substr($storagePath, strlen($root)) : '';
+
+        if (
+            preg_match('#\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\z#', $folder) !== 1
+        ) {
+            throw ValidationException::withMessages([
+                'stack' => __('panel.validation.site_folder_invalid'),
+            ]);
+        }
+
+        return rtrim((string) config('infra.volumes_path'), '/').'/'.$infrastructure->slug.'_data/_data/'.$folder;
     }
 
     /**

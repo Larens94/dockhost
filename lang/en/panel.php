@@ -684,6 +684,8 @@ return [
         'attach_in_progress' => 'This domain is already being connected. Wait a moment and reload the page.',
         'attach_already_linked' => 'This domain already has a Dokploy application.',
         'attach_name_taken' => 'Dokploy already has an application named “:fqdn”. A second one was not created: check it on Dokploy.',
+        'application_not_deleted' => 'Dokploy did not delete the application of “:fqdn”, so the domain stays in the panel. Try again shortly. Answer: :reason',
+        'site_folder_invalid' => 'The file folder of this site is not valid. Nothing was created: check the path in the SFTP tab.',
         'infra_required' => 'Choose an infrastructure created by DokHosts.',
         'infra_panel_only' => 'Only stacks created by DokHosts can be assigned.',
         'infra_panel_only_old' => 'Only stacks created by DokHosts can be assigned. infra-old stays out.',

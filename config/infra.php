@@ -15,6 +15,10 @@ return [
 
     'storage_root' => env('INFRA_STORAGE_ROOT', '/data'),
 
+    // Rules: folder of the Docker volumes on the server. A new site mounts only its own folder of {slug}_data,
+    //        never the whole volume: with the whole volume one broken site reads the files of all the others.
+    'volumes_path' => env('INFRA_VOLUMES_PATH', '/var/lib/docker/volumes'),
+
     // Rules: «Ricrea datadir MariaDB» stays OFF. It points MariaDB at an empty volume and every site on the
     //        infrastructure loses its databases. Turn it on only for a broken, empty infrastructure.
     'mysql_datadir_reset_enabled' => (bool) env('INFRA_MYSQL_DATADIR_RESET_ENABLED', false),

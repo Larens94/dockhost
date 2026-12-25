@@ -740,6 +740,18 @@ class DokployClient
     }
 
     /**
+     * The application is no longer on Dokploy.
+     *
+     * Rules:   Only Dokploy's own answer counts. A generic 404 (wrong address, proxy), a refused key or a timeout does NOT prove that the site is off.
+     */
+    public function isMissingApplication(Throwable $exception): bool
+    {
+        return $exception instanceof RequestException
+            && $exception->response->status() === 404
+            && str_contains(strtolower($this->rawErrorMessage($exception)), 'application not found');
+    }
+
+    /**
      * Dokploy resource already removed or unknown — safe to ignore during infra purge.
      */
     public function isIgnorableForCleanup(Throwable $exception): bool
